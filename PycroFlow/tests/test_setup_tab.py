@@ -129,6 +129,29 @@ class TestSetupEditorTab(_QtSetupBase):
         with self.assertRaises(ValueError):
             tab._validated_result()
 
+    def test_distribution_valve_pump_round_trips_through_editor(self):
+        # A distribution-valve pump_a has integer valve positions and a null
+        # input_pos (it aspirates without switching its valve). The structured
+        # form drops None values in to_dict(), so unless input_pos is optional
+        # the merged result loses the key and validation rejects it as
+        # "Field required". Exercise the full load -> form -> to_dict ->
+        # merge -> validate path the Save button uses.
+        raw = configs.load_setup_file("Emulator")  # shipped (user dir empty)
+        raw["fluid"]["pumps"]["pump_a"].update(
+            valve_type="8-5", input_pos=None, output_pos=4
+        )
+        raw["fluid"]["flush_pos"] = {"inject": 4, "flush": 3}
+        tab = self._tab()
+        tab.load_data(raw, name="Emulator")
+        name, merged = tab._validated_result()  # must not raise
+        self.assertEqual(name, "Emulator")
+        pump_a = merged["fluid"]["pumps"]["pump_a"]
+        self.assertEqual(pump_a["output_pos"], 4)
+        self.assertIsNone(pump_a.get("input_pos"))
+        self.assertEqual(
+            merged["fluid"]["flush_pos"], {"inject": 4, "flush": 3}
+        )
+
 
 class TestSetupEditorDialog(_QtSetupBase):
     def test_accept_returns_validated_data(self):

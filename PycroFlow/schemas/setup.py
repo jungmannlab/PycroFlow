@@ -26,7 +26,7 @@ Two concerns live here:
 from __future__ import annotations
 
 import copy
-from typing import List
+from typing import List, Optional, Union
 
 from pydantic import BaseModel, ValidationError
 
@@ -59,8 +59,16 @@ class Pump(BaseModel):
     syringe: str = _field(
         tooltip="Syringe size code (e.g. '500u' = 500 µl, '5.0m' = 5 ml)."
     )
-    input_pos: str = _field(tooltip="Valve position name used to aspirate.")
-    output_pos: str = _field(tooltip="Valve position name used to dispense.")
+    input_pos: Optional[Union[int, str]] = _field(
+        None,
+        tooltip="Valve position used to aspirate — a name ('in') for a Y "
+        "valve, or a position number for a distribution-valve pump. May be "
+        "null when the pump aspirates without switching its valve.",
+    )
+    output_pos: Union[int, str] = _field(
+        tooltip="Valve position used to dispense — a name ('out') for a Y "
+        "valve, or a position number for a distribution-valve pump."
+    )
     motorsteps_per_step: int = _field(
         1, tooltip="Motor steps per driver step."
     )
@@ -79,8 +87,14 @@ class Pumps(BaseModel):
 
 class FlushPos(BaseModel):
     model_config = _CFG
-    inject: str = _field(tooltip="Pump valve position used while injecting.")
-    flush: str = _field(tooltip="Pump valve position used while flushing out.")
+    inject: Union[int, str] = _field(
+        tooltip="Pump valve position used while injecting — a name ('in') or "
+        "a position number for a distribution-valve pump."
+    )
+    flush: Union[int, str] = _field(
+        tooltip="Pump valve position used while flushing out — a name ('out') "
+        "or a position number for a distribution-valve pump."
+    )
 
 
 class TubingSegment(BaseModel):

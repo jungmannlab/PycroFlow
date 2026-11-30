@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Setup schema accepts distribution-valve pump positions.** A pump whose
+  head carries an N-port distribution valve (rather than a simple Y valve)
+  addresses that valve by integer position and may aspirate without switching
+  it. `SetupConfig` now types `pumps.pump_a/pump_out.input_pos` / `output_pos`
+  and `flush_pos.inject` / `flush` as `int | str` (`input_pos` also nullable),
+  so such rigs validate and load in the structured Setup-tab editor instead of
+  being rejected. Y-valve `'in'`/`'out'` names are unaffected (not coerced to
+  int).
+
 ## [0.3.7] - 2026-11-18
 
 ### Added
