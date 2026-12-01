@@ -21,7 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `prtclstep{i}_` dataset-name prefix is gone. The builder now stamps each
   `acquire` entry with structured `round` / `role` / `target` provenance (the
   imaging system falls back to the step message for entry types that don't
-  supply them).
+  supply them). Supporting-role movies are role-prefixed so a round's dark
+  movie never shares a name (and PFS log / live-FOV id) with its main movie,
+  and the per-FOV raw-movie archive is keyed on the FOV's unique name so a
+  nested layout can't make a later FOV overwrite an earlier archived movie.
 - **Fluid schematic shows reservoirs wired directly on pump_a.** When pump_a
   carries an N-port distribution valve (rather than a simple Y valve), it also
   multiplexes reservoirs on its own ports and selects the sample / waste legs.

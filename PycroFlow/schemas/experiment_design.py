@@ -539,7 +539,7 @@ class ImgSettings(BaseModel):
             "imaged before the round signals the fluid exchange."
         ),
     )
-    folder_structure: str = _field(
+    folder_structure: Literal["flat", "by_round", "by_position"] = _field(
         "flat",
         choices=["flat", "by_round", "by_position"],
         tooltip=(

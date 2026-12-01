@@ -131,6 +131,16 @@ def _clean_name(name):
     return name.strip("_") or "acquisition"
 
 
+def _template_has_field(template, field):
+    """True if ``template`` uses the ``{field}`` placeholder (any format spec).
+
+    Matches ``{field}``, ``{field:...}`` and ``{field!r}`` but not a different
+    name that merely starts with ``field`` (e.g. ``{position}`` for
+    ``pos``) — the character after the name must end it (``}``/``:``/``!``).
+    """
+    return re.search(r"\{" + re.escape(field) + r"[}:!]", template) is not None
+
+
 def format_acquisition_name(pentry, template, pos=None):
     """Dataset-folder base name for an acquire entry, from ``template``.
 
@@ -166,7 +176,16 @@ def format_acquisition_name(pentry, template, pos=None):
     }
     try:
         return _clean_name(template.format(**fields))
-    except (KeyError, IndexError, ValueError):
+    except (KeyError, IndexError, ValueError) as exc:
+        # The entry HAS the structured fields, so this is a bad template (an
+        # unknown placeholder or a malformed spec) rather than a legacy entry —
+        # surface it instead of silently reverting to the message name.
+        logger.warning(
+            "filename_template {!r} failed ({}); using the step message {!r}. "
+            "Valid placeholders: {{round}} {{name}} {{role}} {{pos}}.".format(
+                template, exc, pentry.get("message")
+            )
+        )
         return _clean_name(pentry.get("message", "acquisition"))
 
 
@@ -223,19 +242,32 @@ def plan_acquisition_targets(
     template = filename_template or DEFAULT_FILENAME_TEMPLATE
     structure = folder_structure or "flat"
     n = n_positions or 0
+    # Disambiguate supporting-role movies by role unless the template already
+    # places {role} itself: a round's main and dark acquisitions share the same
+    # round + target, so without this their dataset/PFS/FOV names would collide
+    # (and the dark PFS log would overwrite the main movie's focus log).
+    role_prefix = (
+        ""
+        if role == "acquisition" or _template_has_field(template, "role")
+        else role + "_"
+    )
+    append_pos = not _template_has_field(template, "pos")
+
+    def styled(pos):
+        return role_prefix + format_acquisition_name(pentry, template, pos)
 
     def flat_name(pos):
-        base = format_acquisition_name(pentry, template, pos)
-        if pos is not None and "{pos}" not in template:
+        base = styled(pos)
+        if pos is not None and append_pos:
             base = "{}_pos{}".format(base, pos)
         return base
 
     if n <= 1:
-        name = format_acquisition_name(pentry, template, None)
+        name = flat_name(None)
         return [(root, name, name)]
 
     targets = []
-    round_name = format_acquisition_name(pentry, template, None)
+    round_name = styled(None)
     for p in range(n):
         if structure == "by_round":
             targets.append(

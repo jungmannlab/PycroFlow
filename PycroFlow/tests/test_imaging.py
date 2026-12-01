@@ -266,6 +266,24 @@ class TestResultsLayout(unittest.TestCase):
         mon = self._plan(self._main(role="monitor"), 1)
         self.assertEqual(mon[0][0], self.SUP)
 
+    def test_dark_name_is_disambiguated_from_main(self):
+        # Default template omits {role}; the main and dark acquire of one round
+        # share round+target, so a dark movie's dataset/PFS/FOV name must be
+        # role-prefixed or its PFS log would overwrite the main movie's.
+        main = self._plan(self._main(), 1)[0]
+        dark = self._plan(self._main(role="dark"), 1)[0]
+        self.assertEqual(main[1], "round0_ALFA-L1")
+        self.assertEqual(dark[1], "dark_round0_ALFA-L1")
+        # The PFS basename (third element / FOV id) differs too.
+        self.assertNotEqual(main[2], dark[2])
+
+    def test_role_in_template_is_not_double_prefixed(self):
+        # When the template already places {role}, no extra role_ prefix.
+        got = self._plan(
+            self._main(role="dark"), 1, "flat", "{role}_round{round}_{name}"
+        )
+        self.assertEqual(got[0][1], "dark_round0_ALFA-L1")
+
     def test_legacy_entry_without_fields_falls_back_to_message(self):
         legacy = {"$type": "acquire", "message": "round_img-3-foo"}
         self.assertEqual(
