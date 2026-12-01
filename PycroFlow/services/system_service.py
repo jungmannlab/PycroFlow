@@ -1098,6 +1098,11 @@ class SystemService:
             # flush_waste is a distinct waste sink only when the setup's
             # tubing actually wires it (``pump_a -> flush_waste``).
             "flush_waste": self._tubing_wires_flush_waste(fluid),
+            # Reservoirs wired straight onto pump_a's own distribution valve
+            # (not through a multiplexer), plus that valve's sample/waste/mux
+            # ports. ``None`` for a plain Y-valve pump. Present on every return
+            # path, so the schematic can draw it whatever the multiplexer is.
+            "pump_a_direct": self._pump_a_direct_topology(fluid),
         }
         mux = fluid.get("multiplexer") or {}
         driver = mux.get("driver")
@@ -1228,6 +1233,106 @@ class SystemService:
             i, _a, p = chain[-1]
             valves[i]["taps"][p] = rid  # leaf: this port taps the reservoir
         return {"valves": valves, "routes": routes}
+
+    def _pump_a_direct_topology(self, fluid):
+        """Reservoirs wired straight onto pump_a's own distribution valve.
+
+        When pump_a carries an N-port distribution valve (not a simple Y
+        valve), reservoirs can be plumbed onto its ports directly — no
+        multiplexer in between — and the same valve also selects the sample
+        and waste (flush) ports. Those reservoirs reference only pump_a's valve
+        address in their ``valve_pos`` (e.g. ``{1: 6}``); reservoirs that reach
+        the pump *through* a multiplexer also name a multiplexer address
+        (``{2: 1, 1: 5}``) and belong to that multiplexer, not here.
+
+        Returns
+        -------
+        dict or None
+            ``None`` when pump_a has a Y / single valve, or no reservoir taps
+            it directly and it has no flush/sample ports. Otherwise
+            ``{address, taps, routes, sample_port, waste_port, mux_port}``:
+            ``taps`` maps a pump_a valve port to the reservoir on it; ``routes``
+            maps each such reservoir to ``[(pump_a_address, port)]`` (so the
+            schematic can highlight/light its path like a valve route);
+            ``sample_port`` / ``waste_port`` are pump_a's inject / flush valve
+            positions; ``mux_port`` is the pump_a port the multiplexer feeds
+            into (``None`` when not discernible).
+        """
+        pumps = fluid.get("pumps") or {}
+        pump_a = pumps.get("pump_a") or {}
+        address = pump_a.get("address")
+        if address is None or not self._is_distribution_valve(
+            pump_a.get("valve_type")
+        ):
+            return None
+        mux_addrs = self._multiplexer_addresses(fluid)
+
+        from PycroFlow.configs import setup_reservoirs
+
+        taps = {}
+        routes = {}
+        mux_ports = set()
+        for entry in setup_reservoirs(self._setup):
+            if not isinstance(entry, dict):
+                continue
+            vp = entry.get("valve_pos")
+            if not isinstance(vp, dict):
+                continue
+            port = vp.get(address)
+            # pump_a's valve ports are numbered; 'in'/'out'/None mean a Y-style
+            # pump leg, not a reservoir tap.
+            if not isinstance(port, int) or isinstance(port, bool):
+                continue
+            if any(a in mux_addrs for a in vp):
+                # Routed through a multiplexer: it taps the mux, and uses this
+                # pump_a port only as the bridge the mux feeds into.
+                mux_ports.add(port)
+                continue
+            rid = entry.get("id")
+            taps[port] = rid
+            routes[rid] = [(address, port)]
+
+        flush_pos = fluid.get("flush_pos") or {}
+        sample_port = flush_pos.get("inject")
+        waste_port = flush_pos.get("flush")
+        if not taps and sample_port is None and waste_port is None:
+            return None
+        return {
+            "address": address,
+            "taps": taps,
+            "routes": routes,
+            "sample_port": sample_port,
+            "waste_port": waste_port,
+            # A single shared bridge port is meaningful; ambiguity -> None.
+            "mux_port": next(iter(mux_ports)) if len(mux_ports) == 1 else None,
+        }
+
+    @staticmethod
+    def _is_distribution_valve(valve_type):
+        """True when ``valve_type`` is a numbered-port distribution valve.
+
+        A Y valve (``'Y'``) or single valve (``'1'``) has no reservoir ports;
+        anything else (e.g. ``'8-5'``) is a distribution valve whose ports can
+        take reservoirs directly. A missing valve type is treated as Y-style
+        (not a distribution valve).
+        """
+        if valve_type is None:
+            return False
+        return str(valve_type) not in ("Y", "1")
+
+    def _multiplexer_addresses(self, fluid):
+        """Serial addresses owned by the reservoir multiplexer (MVP/ibidi)."""
+        mux = fluid.get("multiplexer") or {}
+        driver = mux.get("driver")
+        if driver == HAMILTON_MVP:
+            return {
+                v.get("address")
+                for v in (mux.get("valves") or [])
+                if isinstance(v, dict)
+            }
+        if driver == IBIDI_MULTIFLOW:
+            return {mux.get("address", "ibidi")}
+        return set()
 
     @staticmethod
     def _tubing_wires_flush_waste(fluid):
