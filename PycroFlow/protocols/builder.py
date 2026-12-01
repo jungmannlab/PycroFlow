@@ -277,6 +277,8 @@ class ProtocolBuilder:
         readable_name,
         fluid_wait=True,
         name=None,
+        round=None,
+        role="acquisition",
     ):
         """Create the step set for an acquisition.
 
@@ -328,6 +330,9 @@ class ProtocolBuilder:
             imgsttg["t_exp"],
             message=f"round_{unique_name}-{readable_name}",
             name=name,
+            round=round,
+            role=role,
+            target=str(readable_name),
         )
         self.create_step_signal(
             system="img", message=f"done imaging round {unique_name}"
@@ -449,6 +454,8 @@ class ProtocolBuilder:
             message=f"round_monitor-{unique_name}-{readable_name}",
             name=f"{readable_name} (wash monitor)",
             monitoring=True,
+            role="monitor",
+            target=str(readable_name),
         )
         self.create_step_signal(
             system="img", message=f"monitor-done {unique_name}"
@@ -768,6 +775,7 @@ class ProtocolBuilder:
                 unique_name=f"img-{round}",
                 readable_name=imager,
                 fluid_wait=True,
+                round=round,
             )
             # No reagent top-up here: the initial imager is already in the
             # sample and need not be a reservoir (so it is never injected).
@@ -791,6 +799,8 @@ class ProtocolBuilder:
                     readable_name=imager,
                     fluid_wait=True,
                     name=f"{imager} (dark frames)",
+                    round=round,
+                    role="dark",
                 )
         else:
             # self.create_step_pumpout(volume=volumes['vol_wash_pre'])
@@ -837,6 +847,7 @@ class ProtocolBuilder:
                 unique_name=f"img-{round}",
                 readable_name=imager,
                 fluid_wait=True,
+                round=round,
             )
             self.create_stepset_reagent_post(
                 volumes, res_idcs, wait_after_pickup, imager
@@ -865,6 +876,8 @@ class ProtocolBuilder:
                         readable_name=imager,
                         fluid_wait=True,
                         name=f"{imager} (dark frames)",
+                        round=round,
+                        role="dark",
                     )
             elif last_round:
                 if illusttg:
@@ -1680,7 +1693,15 @@ class ProtocolBuilder:
         )
 
     def create_step_acquire(
-        self, nframes, t_exp, message, name="", monitoring=False
+        self,
+        nframes,
+        t_exp,
+        message,
+        name="",
+        monitoring=False,
+        round=None,
+        role="acquisition",
+        target=None,
     ):
         step = {
             "$type": "acquire",
@@ -1695,6 +1716,17 @@ class ProtocolBuilder:
             # from the exchange-round count and the registry flags the FOV as
             # monitoring (not a scientific dataset).
             step["monitoring"] = True
+        # Structured fields the imaging system formats the dataset-folder name
+        # from (``filename_template``) and routes supporting data by (``role``
+        # 'dark'/'monitor' -> supporting_data/). Absent for experiment types
+        # that have not been wired to supply them; the imaging system then
+        # falls back to the message verbatim.
+        if round is not None:
+            step["round"] = round
+        if role and role != "acquisition":
+            step["role"] = role
+        if target is not None:
+            step["target"] = target
         self.steps["img"].append(step)
 
     def create_step_setpower(self, laser, power, warmup_delay=0, message=""):

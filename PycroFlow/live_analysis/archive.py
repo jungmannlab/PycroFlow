@@ -75,6 +75,7 @@ def archive_movie(
     archive_dir: str | None,
     *,
     write_target: str = WRITE_TARGET_LOCAL,
+    dest_name: str | None = None,
 ) -> ArchiveResult:
     """Move ``source`` (a movie file or its dataset dir) into ``archive_dir``.
 
@@ -84,6 +85,12 @@ def archive_movie(
     deletes the local original. Never raises on a verification/copy failure — it
     returns ``verified=False`` and leaves the local copy intact so nothing is
     lost; the caller records the outcome.
+
+    ``dest_name`` overrides the archived folder/file name. Pass the FOV's unique
+    name here: with a nested ``folder_structure`` the dataset's own basename
+    (e.g. ``pos0``) is NOT unique across rounds/positions, so keying the archive
+    on it would make a later FOV overwrite an earlier one. Defaults to the
+    source basename when not given (unique for the flat layout).
     """
     if write_target == WRITE_TARGET_POOL:
         return ArchiveResult(
@@ -101,7 +108,9 @@ def archive_movie(
 
     is_dir = os.path.isdir(source)
     os.makedirs(archive_dir, exist_ok=True)
-    dest = os.path.join(archive_dir, os.path.basename(source.rstrip("/")))
+    dest = os.path.join(
+        archive_dir, dest_name or os.path.basename(source.rstrip("/"))
+    )
     # Copy into a per-process temp dest first, verify THAT, then atomically move
     # it into place. This avoids the stale-partial wedge: copying straight to
     # ``dest`` with ``copytree(dirs_exist_ok=True)`` would merge into leftovers
