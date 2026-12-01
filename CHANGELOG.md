@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Fluid schematic shows reservoirs wired directly on pump_a.** When pump_a
+  carries an N-port distribution valve (rather than a simple Y valve), it also
+  multiplexes reservoirs on its own ports and selects the sample / waste legs.
+  The Fluid tab's live schematic now draws those directly-wired reservoirs as a
+  column of taps on pump_a's inlet (the multiplexer feed joins their rail from
+  above), draws pump_a's own route to waste, and lights whichever leg — a
+  direct tap, the multiplexer feed, the sample or the waste leg — pump_a's
+  valve currently selects (`SystemService.fluid_topology` gains a
+  `pump_a_direct` block). Plain Y-valve setups are unchanged.
+
 ### Changed
 
 - **Setup schema accepts distribution-valve pump positions.** A pump whose
