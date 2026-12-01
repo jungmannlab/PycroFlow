@@ -859,7 +859,8 @@ class TestSystemService(unittest.TestCase):
                 ],
             },
         }
-        d = svc.fluid_topology()["pump_a_direct"]
+        topo = svc.fluid_topology()
+        d = topo["pump_a_direct"]
         self.assertEqual(d["address"], 1)
         # R1/R2 tap pump_a ports 6/7 directly; R6/R7 go through the MVP, so
         # they are NOT direct taps (only the bridge port 5 is noted).
@@ -870,6 +871,11 @@ class TestSystemService(unittest.TestCase):
         self.assertNotIn(7, d["routes"])
         self.assertEqual((d["sample_port"], d["waste_port"]), (4, 3))
         self.assertEqual(d["mux_port"], 5)
+        # The MVP routes are gated on pump_a's bridge port (5), so an MVP
+        # reservoir only reads as live when pump_a also selects the mux feed —
+        # not merely when its own rotary valve is parked (avoids double-light).
+        self.assertEqual(topo["valves"]["routes"][6], [(2, 1), (1, 5)])
+        self.assertEqual(topo["valves"]["routes"][7], [(2, 2), (1, 5)])
 
     def test_fluid_topology_pump_a_direct_none_for_y_valve(self):
         # A plain Y-valve pump_a has no direct reservoir ports.

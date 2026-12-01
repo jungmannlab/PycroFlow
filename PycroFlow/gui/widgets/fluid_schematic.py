@@ -301,8 +301,15 @@ class FluidSchematic(QWidget):
             suffix += " Volume: {} used / {} needed ({}%).".format(
                 format_volume(used_vol), format_volume(total_vol), pct
             )
-        if (self._topo or {}).get("valves"):
-            # MVP: route is [(valve_address, port), ...] from root to leaf.
+        # Pick the wording from the route's own shape, not the setup kind: a
+        # valve/pump route is a list of (address, port) pairs, an ibidi route a
+        # list of channel numbers. This keeps a pump_a direct tap — a single
+        # (address, port) pair — from being described as an "ibidi channel" on
+        # an ibidi setup whose pump_a also carries direct taps.
+        tuple_route = bool(route) and isinstance(route[0], (tuple, list))
+        ibidi_setup = bool((self._topo or {}).get("multiplexer"))
+        if tuple_route or (not route and not ibidi_setup):
+            # MVP / pump_a valve: route is [(valve_address, port), ...].
             path = " → ".join(
                 "valve {} → port {}".format(a, p) for a, p in route
             )
@@ -346,7 +353,10 @@ class FluidSchematic(QWidget):
         if mux or valves:
             left_frac = 0.40 if direct_taps else 0.52
         else:
-            left_frac = 0.30 if direct_taps else 0.0
+            # No multiplexer: the direct taps (if any) render in the flow
+            # region's own tap column, so the left region stays empty — give
+            # it no width rather than a blank band.
+            left_frac = 0.0
         left_w = int(w * left_frac)
         left_rect = QRectF(
             margin, margin, max(0, left_w - margin), h - 2 * margin

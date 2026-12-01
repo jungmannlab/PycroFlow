@@ -2874,6 +2874,21 @@ class TestFluidSchematic(unittest.TestCase):
         self.assertIn(1, widget._res_rects)
         self.assertIn(2, widget._res_rects)
         self.assertEqual(widget._routes()[1], [(1, 6)])
+        # A direct tap's tooltip reads as a pump_a valve route, not "ibidi".
+        widget._update_hover_tooltip(1)
+        self.assertIn("port 6", widget.toolTip())
+        self.assertNotIn("ibidi", widget.toolTip())
+        # Double-light guard: pump_a at a DIRECT port (6) while the MVP valve
+        # is parked at reservoir 6's port (1) must NOT light reservoir 6 — its
+        # route is gated on pump_a also being at the mux-feed port (5).
+        routes = widget._topo["valves"]["routes"]
+        self.assertEqual(routes[6], [(2, 1), (1, 5)])
+        self.assertIsNone(
+            FluidSchematic._active_reservoir(routes, {2: 1, 1: 6})
+        )
+        self.assertEqual(
+            FluidSchematic._active_reservoir(routes, {2: 1, 1: 5}), 6
+        )
 
     def test_reservoir_labels_render_names_and_dim_unused(self):
         from PyQt6.QtGui import QPixmap

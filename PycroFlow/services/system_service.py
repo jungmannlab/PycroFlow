@@ -1108,6 +1108,7 @@ class SystemService:
         driver = mux.get("driver")
         if driver == HAMILTON_MVP:
             topo["valves"] = self._mvp_valves_topology(mux)
+            self._gate_valve_routes_through_pump_a(topo)
             return topo
         if driver != IBIDI_MULTIFLOW:
             return topo
@@ -1306,6 +1307,31 @@ class SystemService:
             # A single shared bridge port is meaningful; ambiguity -> None.
             "mux_port": next(iter(mux_ports)) if len(mux_ports) == 1 else None,
         }
+
+    @staticmethod
+    def _gate_valve_routes_through_pump_a(topo):
+        """Append pump_a's mux-bridge port to each multiplexer-valve route.
+
+        When pump_a carries a distribution valve, every multiplexer-routed
+        reservoir reaches the pump through one fixed pump_a port (the mux
+        bridge). The MVP routes are built from the rotary valves alone and omit
+        it, so a reservoir would read as live whenever its own rotary valve is
+        parked at its port — even while pump_a's valve has actually selected a
+        *different* leg (a direct tap, sample or waste), lighting two reservoir
+        paths at once. Appending ``(pump_a_address, mux_port)`` makes the route
+        (and thus the live/active test) also require pump_a to be at the
+        mux-feed port. No-op when pump_a is a plain Y valve or the bridge port
+        is not discernible.
+        """
+        direct = topo.get("pump_a_direct") or {}
+        mux_port = direct.get("mux_port")
+        if mux_port is None:
+            return
+        bridge = (direct["address"], mux_port)
+        routes = (topo.get("valves") or {}).get("routes") or {}
+        for route in routes.values():
+            if bridge not in route:
+                route.append(bridge)
 
     @staticmethod
     def _is_distribution_valve(valve_type):
