@@ -608,7 +608,9 @@
         "frames": 15,
         "message": "round_img-0-Her3",
         "name": "Her3",
-        "t_exp": 75
+        "round": 0,
+        "t_exp": 75,
+        "target": "Her3"
       },
       {
         "$type": "signal",
@@ -629,7 +631,10 @@
         "frames": 50,
         "message": "round_dark-0-Her3",
         "name": "Her3 (dark frames)",
-        "t_exp": 75
+        "role": "dark",
+        "round": 0,
+        "t_exp": 75,
+        "target": "Her3"
       },
       {
         "$type": "signal",
@@ -650,7 +655,9 @@
         "frames": 15,
         "message": "round_img-1-EGFR",
         "name": "EGFR",
-        "t_exp": 75
+        "round": 1,
+        "t_exp": 75,
+        "target": "EGFR"
       },
       {
         "$type": "signal",
@@ -671,7 +678,10 @@
         "frames": 50,
         "message": "round_img-dark-1-EGFR",
         "name": "EGFR (dark frames)",
-        "t_exp": 75
+        "role": "dark",
+        "round": 1,
+        "t_exp": 75,
+        "target": "EGFR"
       },
       {
         "$type": "signal",
@@ -692,7 +702,9 @@
         "frames": 15,
         "message": "round_img-2-5T4",
         "name": "5T4",
-        "t_exp": 75
+        "round": 2,
+        "t_exp": 75,
+        "target": "5T4"
       },
       {
         "$type": "signal",
@@ -713,7 +725,10 @@
         "frames": 50,
         "message": "round_img-dark-2-5T4",
         "name": "5T4 (dark frames)",
-        "t_exp": 75
+        "role": "dark",
+        "round": 2,
+        "t_exp": 75,
+        "target": "5T4"
       },
       {
         "$type": "signal",
@@ -734,7 +749,9 @@
         "frames": 15,
         "message": "round_img-3-AXL",
         "name": "AXL",
-        "t_exp": 75
+        "round": 3,
+        "t_exp": 75,
+        "target": "AXL"
       },
       {
         "$type": "signal",
@@ -755,7 +772,10 @@
         "frames": 50,
         "message": "round_img-dark-3-AXL",
         "name": "AXL (dark frames)",
-        "t_exp": 75
+        "role": "dark",
+        "round": 3,
+        "t_exp": 75,
+        "target": "AXL"
       },
       {
         "$type": "signal",
@@ -776,7 +796,9 @@
         "frames": 15,
         "message": "round_img-4-Her2",
         "name": "Her2",
-        "t_exp": 75
+        "round": 4,
+        "t_exp": 75,
+        "target": "Her2"
       },
       {
         "$type": "signal",
@@ -797,7 +819,10 @@
         "frames": 50,
         "message": "round_img-dark-4-Her2",
         "name": "Her2 (dark frames)",
-        "t_exp": 75
+        "role": "dark",
+        "round": 4,
+        "t_exp": 75,
+        "target": "Her2"
       },
       {
         "$type": "signal",
@@ -818,7 +843,9 @@
         "frames": 15,
         "message": "round_img-5-PDL1",
         "name": "PDL1",
-        "t_exp": 75
+        "round": 5,
+        "t_exp": 75,
+        "target": "PDL1"
       },
       {
         "$type": "signal",

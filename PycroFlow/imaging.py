@@ -28,6 +28,7 @@ protocol_imaging = [
 """
 
 import os
+import re
 import threading
 import time
 
@@ -109,6 +110,152 @@ def _pfs_is_unhealthy(pfs_status):
         "or _PFS_OK_STATUSES.".format(pfs_status)
     )
     return "fail" in s
+
+
+# --- results layout: dataset-folder naming + supporting-data routing --------
+
+#: Sub-folder of the run folder that collects non-primary outputs (dark-round
+#: and wash-monitor movies, and every PFS log) so the main round movies are
+#: easy to find at the top level.
+SUPPORTING_DIRNAME = "supporting_data"
+#: Acquisition roles whose movies live under ``supporting_data/``.
+SUPPORTING_ROLES = ("dark", "monitor")
+#: Default dataset-folder name template (see ``filename_template``).
+DEFAULT_FILENAME_TEMPLATE = "round{round}_{name}"
+
+
+def _clean_name(name):
+    """Make ``name`` a tidy folder token (collapse whitespace / '_' runs)."""
+    name = re.sub(r"\s+", "_", str(name).strip())
+    name = re.sub(r"_+", "_", name)
+    return name.strip("_") or "acquisition"
+
+
+def format_acquisition_name(pentry, template, pos=None):
+    """Dataset-folder base name for an acquire entry, from ``template``.
+
+    Uses the entry's structured ``round`` / ``target`` / ``role`` fields via
+    the ``{round}`` / ``{name}`` / ``{role}`` / ``{pos}`` placeholders. Falls
+    back to the entry's ``message`` verbatim (tidied) when those fields are
+    absent — e.g. experiment types not yet wired to emit them — or when the
+    template references an unknown placeholder.
+
+    Parameters
+    ----------
+    pentry : dict
+        An ``acquire`` protocol entry.
+    template : str
+        The ``filename_template`` (``{round}``/``{name}``/``{role}``/``{pos}``).
+    pos : int, optional
+        Position index to substitute for ``{pos}`` (blank when ``None``).
+
+    Returns
+    -------
+    str
+        The tidied dataset-folder base name.
+    """
+    rnd = pentry.get("round")
+    target = pentry.get("target")
+    if rnd is None or target is None:
+        return _clean_name(pentry.get("message", "acquisition"))
+    fields = {
+        "round": rnd,
+        "name": target,
+        "role": pentry.get("role", "acquisition"),
+        "pos": "" if pos is None else pos,
+    }
+    try:
+        return _clean_name(template.format(**fields))
+    except (KeyError, IndexError, ValueError):
+        return _clean_name(pentry.get("message", "acquisition"))
+
+
+def plan_acquisition_targets(
+    pentry,
+    *,
+    save_dir,
+    supporting_dir,
+    n_positions,
+    folder_structure="flat",
+    filename_template=DEFAULT_FILENAME_TEMPLATE,
+):
+    """Plan where each movie of one acquire step is written.
+
+    Returns one ``(directory, dataset_name, pfs_basename)`` per movie: the
+    pycromanager dataset is written to ``directory/dataset_name``, and its PFS
+    log to ``supporting_dir/<pfs_basename>_pfs.xlsx``. ``pfs_basename`` is the
+    flat, unique name (round + position), so PFS logs never collide even when
+    the datasets are nested.
+
+    Layout rules (``folder_structure``):
+
+    * ``'flat'`` — one dataset folder per movie at the top level; a ``_posN``
+      suffix is added for multi-position runs (unless the template already
+      includes ``{pos}``).
+    * ``'by_round'`` — one folder per round, each position a ``posN`` sub-folder.
+    * ``'by_position'`` — one folder per position, each round nested inside.
+
+    With a single position (or none) no position sub-folder or suffix is added.
+    Dark-round / wash-monitor movies (``role`` in :data:`SUPPORTING_ROLES`) are
+    rooted at ``supporting_dir`` instead of ``save_dir``.
+
+    Parameters
+    ----------
+    pentry : dict
+        An ``acquire`` protocol entry.
+    save_dir, supporting_dir : str
+        The run folder and its ``supporting_data`` sub-folder.
+    n_positions : int
+        Number of MM positions this step visits (0 or 1 → no position split).
+    folder_structure : str
+        ``'flat'`` / ``'by_round'`` / ``'by_position'``.
+    filename_template : str
+        The dataset-folder name template.
+
+    Returns
+    -------
+    list of (str, str, str)
+        ``(directory, dataset_name, pfs_basename)`` per movie, in position
+        order.
+    """
+    role = pentry.get("role", "acquisition")
+    root = supporting_dir if role in SUPPORTING_ROLES else save_dir
+    template = filename_template or DEFAULT_FILENAME_TEMPLATE
+    structure = folder_structure or "flat"
+    n = n_positions or 0
+
+    def flat_name(pos):
+        base = format_acquisition_name(pentry, template, pos)
+        if pos is not None and "{pos}" not in template:
+            base = "{}_pos{}".format(base, pos)
+        return base
+
+    if n <= 1:
+        name = format_acquisition_name(pentry, template, None)
+        return [(root, name, name)]
+
+    targets = []
+    round_name = format_acquisition_name(pentry, template, None)
+    for p in range(n):
+        if structure == "by_round":
+            targets.append(
+                (
+                    os.path.join(root, round_name),
+                    "pos{}".format(p),
+                    flat_name(p),
+                )
+            )
+        elif structure == "by_position":
+            targets.append(
+                (
+                    os.path.join(root, "pos{}".format(p)),
+                    round_name,
+                    flat_name(p),
+                )
+            )
+        else:  # flat
+            targets.append((root, flat_name(p), flat_name(p)))
+    return targets
 
 
 # logger = logging.getLogger(__name__)
@@ -215,6 +362,7 @@ class ImagingSystem(AbstractSystem):
         self._base_save_dir = self.config.get("save_dir")
         self._base_name = self.config.get("base_name")
         self._acq_dir = None
+        self._supporting_dir = None
         self._savedir_ready = False
         self.create_starttime()
 
@@ -261,6 +409,10 @@ class ImagingSystem(AbstractSystem):
         os.makedirs(sdir)
         self._acq_dir = sdir
         self.config["save_dir"] = sdir
+        # Dark-round / wash-monitor movies and all PFS logs are collected here
+        # so the primary round movies stay uncluttered at the run-folder top.
+        self._supporting_dir = os.path.join(sdir, SUPPORTING_DIRNAME)
+        os.makedirs(self._supporting_dir, exist_ok=True)
         self._savedir_ready = True
         logger.info("imaging run data -> {}".format(sdir))
         return sdir
@@ -306,35 +458,35 @@ class ImagingSystem(AbstractSystem):
                 acquisition_config["frames"] = pentry["frames"]
             if pentry.get("t_exp"):
                 acquisition_config["t_exp"] = pentry["t_exp"]
-            # acq_name = (
-            #     acquisition_config['base_name']
-            #     + self.starttime_str
-            #     + '_prtclstep{:d}_{:s}'.format(
-            #         i, pentry['message']))
-            acq_name = "prtclstep{:d}_{:s}".format(i, pentry["message"])
-
-            # self.record_movie(acq_name, acquisition_config)
-            self.do_all_recodrings(acq_name, acquisition_config)
+            # Dataset-folder names come from the entry's structured fields via
+            # the filename_template (no 'prtclstep{i}' prefix any more); the
+            # position layout + supporting-data routing are planned per movie
+            # in do_all_recordings.
+            self.do_all_recordings(pentry, acquisition_config)
 
             logger.debug("done executing protocol entry {:d}".format(i))
 
-    def do_all_recodrings(self, acq_name, acquisition_config):
-        """Do all the recordings between liquid exchanges.
+    def do_all_recordings(self, pentry, acquisition_config):
+        """Record every movie of one acquire step.
 
-        For now, this may mean moving between different positions, if the
-        ``use_positions`` flag in the acquisition config is set. A DNA-PAINT
-        movie is recorded in each iteration.
+        Under ``use_positions`` the stage visits each MM position (PFS
+        re-engaged) and records one movie per position; otherwise a single
+        movie is recorded. The dataset-folder name, position layout
+        (``folder_structure``) and supporting-data routing are planned by
+        :func:`plan_acquisition_targets`; a single position gets no position
+        sub-folder or suffix.
 
         Parameters
         ----------
-        acq_name : str
-            The name of the acquisition.
+        pentry : dict
+            The ``acquire`` protocol entry (carries round / target / role).
         acquisition_config : dict
-            The parameters for the acquisition.
+            The acquisition parameters (frames / t_exp / save_dir / ...).
         """
-        if not self.config.get("use_positions", False):
-            self.record_movie(acq_name, acquisition_config)
-        else:
+        use_positions = self.config.get("use_positions", False)
+        pos_list = None
+        n = 0
+        if use_positions:
             pos_list = (
                 self.studio.get_position_list_manager().get_position_list()
             )
@@ -345,25 +497,39 @@ class ImagingSystem(AbstractSystem):
                     "acquiring the current position only. Save positions in "
                     "MM (Stage Position List) before the run."
                 )
-                self.record_movie(acq_name, acquisition_config)
-                return
-            self.n_positions = n
-            try:
-                for i in range(n):
-                    self.curr_position = i
-                    pos = pos_list.get_position(i)
-                    logger.debug("moving to position {:d}".format(i))
-                    pos.go_to_position(pos, self.core)
-                    self.core.set_property(
-                        self.pfs_pars["tag_status"],
-                        self.pfs_pars["prop_state"],
-                        "On",
-                    )
-                    acq_name_p = acq_name + "_pos{:d}".format(i)  # + str(pos)
-                    self.record_movie(acq_name_p, acquisition_config)
-            finally:
-                self.curr_position = 0
-                self.n_positions = 0
+        targets = plan_acquisition_targets(
+            pentry,
+            save_dir=self.config["save_dir"],
+            supporting_dir=self._supporting_dir,
+            n_positions=n,
+            folder_structure=self.config.get("folder_structure", "flat"),
+            filename_template=self.config.get(
+                "filename_template", DEFAULT_FILENAME_TEMPLATE
+            ),
+        )
+        if not (use_positions and n > 0):
+            directory, name, pfs_name = targets[0]
+            self.record_movie(directory, name, pfs_name, acquisition_config)
+            return
+        self.n_positions = n
+        try:
+            for i in range(n):
+                self.curr_position = i
+                pos = pos_list.get_position(i)
+                logger.debug("moving to position {:d}".format(i))
+                pos.go_to_position(pos, self.core)
+                self.core.set_property(
+                    self.pfs_pars["tag_status"],
+                    self.pfs_pars["prop_state"],
+                    "On",
+                )
+                directory, name, pfs_name = targets[i]
+                self.record_movie(
+                    directory, name, pfs_name, acquisition_config
+                )
+        finally:
+            self.curr_position = 0
+            self.n_positions = 0
 
     def pause_execution(self):
         """Pause protocol execution.
@@ -499,25 +665,25 @@ class ImagingSystem(AbstractSystem):
                 "client.".format(streamed["n"])
             )
 
-    def record_movie(self, acq_name, acquisition_config):
+    def record_movie(self, acq_dir, acq_name, pfs_name, acquisition_config):
         """Record a movie via pycromanager.
 
         Parameters
         ----------
+        acq_dir : str
+            The directory the pycromanager dataset is written into (created if
+            needed — it may be a nested round/position folder).
         acq_name : str
-            The name of the acquisition; pycromanager creates the
-            respective directory.
+            The dataset-folder name pycromanager creates under ``acq_dir``.
+        pfs_name : str
+            Flat, unique base name for the PFS log, written to the run's
+            ``supporting_data`` folder as ``<pfs_name>_pfs.xlsx`` so logs never
+            collide even when datasets are nested.
         acquisition_config : dict
-            The acquisition configuration, comprising the following keys:
-
-            ``save_dir``
-                The directory to save the acquisition in.
-            ``frames``
-                The number of frames to acquire.
-            ``t_exp``
-                The exposure time.
+            The acquisition configuration, comprising ``frames`` (number of
+            frames) and ``t_exp`` (exposure time).
         """
-        acq_dir = acquisition_config["save_dir"]
+        os.makedirs(acq_dir, exist_ok=True)
         n_frames = acquisition_config["frames"]
         t_exp = acquisition_config["t_exp"]
         # chan_group = self.protocol['parameters']['channel_group']
@@ -545,7 +711,9 @@ class ImagingSystem(AbstractSystem):
         self.last_dataset_path = None
         tap = self.frame_tap
         if tap is not None:
-            tap.start_fov(acq_name, acquisition_config)
+            # Use the flat, unique name as the FOV id so live-analysis /
+            # registry records stay distinct even when datasets are nested.
+            tap.start_fov(pfs_name, acquisition_config)
         try:
             with Acquisition(
                 directory=acq_dir,
@@ -606,7 +774,10 @@ class ImagingSystem(AbstractSystem):
                 "pycromanager 1.0 <-> Micro-Manager nightly version handshake "
                 "and the ZMQ image stream.".format(acq_name, n_frames, t_exp)
             )
-        self.pfs_log.to_excel(os.path.join(acq_dir, acq_name + "_pfs.xlsx"))
+        # PFS logs live under supporting_data/, keyed by the flat unique name
+        # (so nested datasets don't collide), not beside each dataset folder.
+        pfs_dir = getattr(self, "_supporting_dir", None) or acq_dir
+        self.pfs_log.to_excel(os.path.join(pfs_dir, pfs_name + "_pfs.xlsx"))
         if self.protocol["parameters"].get("show_progress"):
             self.probar.end_progress()
         logger.debug("acquired all images of {:s}".format(acq_name))

@@ -537,6 +537,7 @@ def assemble_imaging_config(setup, design):
     cfg["base_name"] = design.get("base_name", "experiment")
     img = design.get("img", {})
     settings = img.get("settings", {}) if isinstance(img, dict) else {}
-    if "use_positions" in settings:
-        cfg["use_positions"] = settings["use_positions"]
+    for key in ("use_positions", "folder_structure", "filename_template"):
+        if key in settings:
+            cfg[key] = settings[key]
     return cfg

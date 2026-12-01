@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Imaging results are restructured for findability, and the layout is
+  configurable.** Dark-round and wash-monitor movies and every PFS `.xlsx`
+  log now go under a `supporting_data/` sub-folder, so the primary round
+  movies sit uncluttered at the run-folder top level. Two new Experiment
+  Design fields under `img.settings` control the rest: `folder_structure`
+  (`flat` / `by_round` / `by_position`) lays out multi-position / multi-round
+  movies (with no position sub-folder or suffix when only one position is
+  used), and `filename_template` names each dataset folder from
+  `{round}`/`{name}`/`{role}`/`{pos}` (default `round{round}_{name}`). The old
+  `prtclstep{i}_` dataset-name prefix is gone. The builder now stamps each
+  `acquire` entry with structured `round` / `role` / `target` provenance (the
+  imaging system falls back to the step message for entry types that don't
+  supply them).
 - **Fluid schematic shows reservoirs wired directly on pump_a.** When pump_a
   carries an N-port distribution valve (rather than a simple Y valve), it also
   multiplexes reservoirs on its own ports and selects the sample / waste legs.
