@@ -479,19 +479,40 @@ def assemble_hamilton_config(setup, fluid_settings=None):
     else:
         cleaning = fluid_settings.get("cleaning_reservoirs", []) or []
 
+    # Resolve each cleaning entry to a reservoir id. The GUI's cleaning-rounds
+    # dropdown offers the design's friendly reservoir *names* (reservoir_names),
+    # so accept those as well as int ids and special-role names (e.g. 'h2o');
+    # the fluid backend keys cleaning purely on ids, so a name that reaches it
+    # unresolved is silently skipped (the bug this fixes).
+    name_to_id = {
+        name: rid
+        for rid, name in (
+            fluid_settings.get("reservoir_names", {}) or {}
+        ).items()
+    }
+
+    def _cleaning_id(res):
+        if isinstance(res, int) and not isinstance(res, bool):
+            return res
+        if res in special_names:
+            return special_names[res]
+        if res in name_to_id:
+            return name_to_id[res]
+        raise KeyError(
+            "Cleaning reservoir {!r} is not an int id, a special-role name "
+            "({}), or a reservoir name ({})".format(
+                res, sorted(special_names), sorted(name_to_id)
+            )
+        )
+
+    cleaning = [_cleaning_id(res) for res in cleaning]
+
     # Validate every id the design references is actually wired — even though
     # reservoir_a is the full manifold, this catches a design/setup mismatch
     # (a typo'd reservoir id, a role pointing at an unwired position) early.
     referenced = list(fluid_settings.get("reservoir_names", {}).keys())
     referenced += list(special_names.values())
-    for res in cleaning:
-        rid = res if isinstance(res, int) else special_names.get(res)
-        if rid is None:
-            raise KeyError(
-                "Cleaning reservoir {!r} is neither an int id nor a "
-                "name in special_names {}".format(res, special_names)
-            )
-        referenced.append(rid)
+    referenced += cleaning
     for rid in referenced:
         if rid not in by_id:
             raise KeyError(

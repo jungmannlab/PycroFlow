@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Cleaning-reservoir selection by name now works.** The cleaning-rounds
+  dropdown offers the design's friendly reservoir *names*, but the fluid
+  backend keys cleaning on reservoir *ids* and silently skipped any name it
+  couldn't resolve (it only knew the fixed-role `special_names` like `h2o`), so
+  picking a reservoir by its friendly name cleaned nothing.
+  `assemble_hamilton_config` now resolves every cleaning entry — int id,
+  special-role name, or friendly reservoir name — to an id before handing it to
+  the backend (an unknown name raises at connect instead of silently
+  no-op'ing).
 - **Scrolling the Experiment Design / Setup form no longer changes dropdown
   values.** The schema-driven form's dropdowns ignore mouse-wheel scrolling
   over the (closed) control, so scrolling through a long form passes the wheel
