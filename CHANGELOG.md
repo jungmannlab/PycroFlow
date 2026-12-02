@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **monet dependency bumped `v0.6.13` → `v0.7.17`** (the API PycroFlow uses —
+  `monet.CONFIGS`/`PROTOCOLS`, `monet.control.IlluminationLaserControl`,
+  `monet.gui.MonetWidget`/`shutdown`, `monet.io.check_server_auth` — is
+  unchanged; monet's `PyQt6<7` and `picasso-registry@v0.1.0` pins stay
+  compatible with PycroFlow's).
+- **You can disconnect monet from the Monet tab.** After connecting monet to
+  check the sample live, you can now release it: monet's embedded widget has a
+  Connect but no Disconnect, so a new "Disconnect monet" button frees the
+  lasers it holds. Starting an experiment also releases monet automatically,
+  but disconnecting first is the reliable way (the auto-release fires as the
+  run is already starting). This fixes being unable to start a run after a
+  live monet check.
 - **Clean-tubings dialog is usable out of the box.** It now opens at a
   sensible size (no more resizing to see the table), carries a short preamble
   explaining what the procedure does, and always offers the setup's flush/wash

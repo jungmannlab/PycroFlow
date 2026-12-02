@@ -18,7 +18,13 @@ binding (e.g. PyQt5) — constructing the latter would emit "Must construct a
 QApplication before a QWidget" and crash the process.
 """
 
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel
+from PyQt6.QtWidgets import (
+    QWidget,
+    QVBoxLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+)
 
 
 class MonetTab(QWidget):
@@ -26,6 +32,7 @@ class MonetTab(QWidget):
         super().__init__(parent)
         self._monet_window = None
         self._setup_name = None
+        self._monet_connected = False
         self._layout = QVBoxLayout(self)
         # PycroFlow's own illumination-system connection status (distinct from
         # monet's embedded laser GUI below).
@@ -40,12 +47,27 @@ class MonetTab(QWidget):
             "the lasers open on first use.\n"
             "  • monet's own Connect (below) — manual control between runs. "
             "It opens the lasers immediately.\n"
-            "Only one may hold the laser ports at a time, so monet's "
-            "controls are disabled while an experiment runs."
+            "Only one may hold the laser ports at a time, so DISCONNECT monet "
+            "(button below) before starting an experiment — otherwise the run "
+            "can't open the lasers. (Starting a run also releases monet, but "
+            "disconnecting first is the reliable way.)"
         )
         self._explainer.setWordWrap(True)
         self._explainer.setStyleSheet("color: gray;")
         self._layout.addWidget(self._explainer)
+        # A PycroFlow-level release for monet: monet's embedded widget has a
+        # Connect but no Disconnect, so this frees the lasers it holds.
+        disc_row = QHBoxLayout()
+        self._disconnect_btn = QPushButton("Disconnect monet")
+        self._disconnect_btn.setToolTip(
+            "Release the lasers monet's Connect (below) opened, so an "
+            "experiment can use them."
+        )
+        self._disconnect_btn.setEnabled(False)
+        self._disconnect_btn.clicked.connect(self.disconnect_monet)
+        disc_row.addWidget(self._disconnect_btn)
+        disc_row.addStretch()
+        self._layout.addLayout(disc_row)
         self.set_illumination_status("not connected")
         self._embed_container = QWidget()
         self._embed_layout = QVBoxLayout(self._embed_container)
@@ -75,16 +97,45 @@ class MonetTab(QWidget):
         )
 
     def set_run_lock(self, locked):
-        """Disable the embedded monet GUI during an experiment run.
+        """Release monet + disable its GUI during an experiment run.
 
         PycroFlow's IlluminationSystem owns the lasers while running, so the
-        manual monet controls (which would grab the same COM port) are greyed
-        out to make it clear they are off-limits. The real status is restored
-        by the coordinator on unlock.
+        manual monet connection (which holds the same COM ports) is released
+        here and its controls greyed out. The real status is restored by the
+        coordinator on unlock.
         """
+        if locked:
+            # Free the lasers monet holds so the run can open them. (Best
+            # effort — disconnecting from the tab before Start is the reliable
+            # path, since this fires as the run is already starting.)
+            self.disconnect_monet()
         self._embed_container.setEnabled(not locked)
+        self._disconnect_btn.setEnabled(not locked and self._monet_connected)
         if locked:
             self.set_illumination_status("in use by experiment")
+
+    def disconnect_monet(self):
+        """Release the lasers/hardware monet's embedded Connect opened.
+
+        monet's ``MonetWidget.shutdown()`` disables every laser and releases
+        the serial ports / SDK sessions; after this an experiment (or anything
+        else) can open the lasers. Best-effort and idempotent — a no-op when
+        monet isn't connected or isn't embedded.
+        """
+        window = self._monet_window
+        if window is not None and hasattr(window, "shutdown"):
+            try:
+                window.shutdown()
+            except Exception:
+                # Releasing is best-effort; never let it break the GUI.
+                pass
+        self._monet_connected = False
+        self._disconnect_btn.setEnabled(False)
+
+    def _on_monet_connected(self, *_):
+        """monet finished connecting — reflect it + enable Disconnect."""
+        self._monet_connected = True
+        self._disconnect_btn.setEnabled(self._embed_container.isEnabled())
 
     def _embed(self, setup_name):
         # Tear down whatever is currently embedded.
@@ -111,6 +162,16 @@ class MonetTab(QWidget):
         # loop, so this is safe.
         self._monet_window = window
         self._embed_layout.addWidget(self._monet_window)
+        # A freshly embedded monet is not connected; its own Connect fires the
+        # ``connected`` signal, which enables our Disconnect button.
+        self._monet_connected = False
+        self._disconnect_btn.setEnabled(False)
+        connected = getattr(window, "connected", None)
+        if connected is not None and hasattr(connected, "connect"):
+            try:
+                connected.connect(self._on_monet_connected)
+            except Exception:
+                pass
 
     @staticmethod
     def _make_monet_window(setup_name=None):

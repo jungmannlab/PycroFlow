@@ -1422,6 +1422,55 @@ class TestMonetTab(unittest.TestCase):
         tab.shutdown()
         self.assertTrue(tab._monet_window.closed)
 
+    def _embed_fake_monet_widget(self):
+        """Embed a fake MonetWidget with a `connected` signal + `shutdown`."""
+        from PyQt6.QtWidgets import QWidget
+        from PyQt6.QtCore import pyqtSignal
+
+        fake_monet = types.ModuleType("monet")
+        fake_gui = types.ModuleType("monet.gui")
+
+        class FakeMonetWidget(QWidget):
+            connected = pyqtSignal(object)
+
+            def __init__(self):
+                super().__init__()
+                self.shutdown_calls = 0
+
+            def shutdown(self):
+                self.shutdown_calls += 1
+
+        fake_gui.MonetWidget = FakeMonetWidget
+        fake_monet.gui = fake_gui
+        sys.modules["monet"] = fake_monet
+        sys.modules["monet.gui"] = fake_gui
+        from PycroFlow.gui.tabs.monet_tab import MonetTab
+
+        return MonetTab()
+
+    def test_disconnect_button_releases_monet(self):
+        tab = self._embed_fake_monet_widget()
+        win = tab._monet_window
+        # Disabled until monet reports it has connected.
+        self.assertFalse(tab._disconnect_btn.isEnabled())
+        win.connected.emit(object())  # monet's own Connect finished
+        self.assertTrue(tab._disconnect_btn.isEnabled())
+        # Clicking Disconnect releases monet (shutdown) and disables the button.
+        tab.disconnect_monet()
+        self.assertEqual(win.shutdown_calls, 1)
+        self.assertFalse(tab._monet_connected)
+        self.assertFalse(tab._disconnect_btn.isEnabled())
+
+    def test_run_lock_releases_monet(self):
+        # Starting a run frees the lasers monet holds (and greys its controls).
+        tab = self._embed_fake_monet_widget()
+        win = tab._monet_window
+        win.connected.emit(object())
+        tab.set_run_lock(True)
+        self.assertGreaterEqual(win.shutdown_calls, 1)  # monet released
+        self.assertFalse(tab._embed_container.isEnabled())
+        self.assertFalse(tab._disconnect_btn.isEnabled())
+
 
 @unittest.skipUnless(_HAVE_PYQT6, "PyQt6 not installed")
 class TestConnectionFlow(unittest.TestCase):
