@@ -267,6 +267,21 @@ class LegacyArchitectureTest(unittest.TestCase):
                 cleaning_reservoirs=[3], res_to_clean=[3], confirm=False
             )
 
+    def test_clean_tubings_reports_progress(self):
+        # The progress callback receives the procedure's step messages (for the
+        # GUI status bar). The pump-heavy helper is patched out.
+        steps = []
+        with patch.object(self.la, "_clean_tubings_chain"):
+            self.la.clean_tubings(
+                cleaning_reservoirs=[3],
+                res_to_clean=[0],
+                mode="chain",
+                confirm=False,
+                progress=steps.append,
+            )
+        self.assertTrue(any("Starting" in s for s in steps))
+        self.assertIn("Cleaning complete", steps)
+
     def test_clean_tubings_forwards_pre_empty_dict(self):
         pre_empty = {0: 50, 1: 0}
         with (

@@ -69,11 +69,34 @@ class CleaningDialog(QDialog):
         self._liquid_boxes = []
         self._build_ui(require_confirm)
         self._recompute()
+        self._size_to_content()
 
     # -- construction ---------------------------------------------------
 
+    def _size_to_content(self):
+        """Open large enough to read the table + liquids without resizing."""
+        n_res = len(self._plan.get("reservoirs", []) or [])
+        n_liq = len(self._plan.get("cleaning_rounds", []) or []) + (
+            1 if self._plan.get("wash_buffer") else 0
+        )
+        height = 260 + n_res * 34 + n_liq * 26
+        self.resize(820, min(max(height, 380), 820))
+
     def _build_ui(self, require_confirm):
         outer = QVBoxLayout(self)
+
+        # Preamble: what the procedure actually does, so the operator knows
+        # what "Clean" will run before picking options.
+        outer.addWidget(
+            self._hint(
+                "This rinses the tubing: it pumps the selected cleaning "
+                "liquid(s) from their tanks through each selected reservoir's "
+                "path and out through the sample needle. Optionally each "
+                "reservoir is first pre-emptied (Mode / Value) to push out "
+                "leftover protocol liquid — leave that at Default (0) to skip "
+                "it and just rinse (e.g. before an experiment)."
+            )
+        )
 
         if require_confirm:
             note = QLabel(
@@ -190,8 +213,9 @@ class CleaningDialog(QDialog):
         return table
 
     def _build_liquids_group(self):
-        rounds = self._plan.get("cleaning_rounds", []) or []
-        if not rounds:
+        rounds = list(self._plan.get("cleaning_rounds", []) or [])
+        wash = self._plan.get("wash_buffer")
+        if not rounds and not wash:
             return None
         box = QGroupBox("Cleaning liquids")
         lay = QVBoxLayout(box)
@@ -202,6 +226,18 @@ class CleaningDialog(QDialog):
             cb.stateChanged.connect(self._recompute)
             lay.addWidget(cb)
             self._liquid_boxes.append((cb, rnd))
+        if wash:
+            # The setup's flush/wash buffer, always offered as a rinse liquid.
+            # Checked by default only when there are no dedicated cleaning
+            # rounds, so the Default view is immediately runnable (e.g. a
+            # start-of-experiment rinse) without changing the behaviour of
+            # rigs that configured their own cleaning liquids.
+            name = wash.get("name") or "Reservoir {}".format(wash.get("id"))
+            cb = QCheckBox("Wash buffer: {}".format(name))
+            cb.setChecked(not rounds)
+            cb.stateChanged.connect(self._recompute)
+            lay.addWidget(cb)
+            self._liquid_boxes.append((cb, wash))
         return box
 
     @staticmethod
