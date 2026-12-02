@@ -318,7 +318,8 @@ class TestSetupConfigs(unittest.TestCase):
             sorted(e["id"] for e in configs.setup_reservoirs(setup)),
         )
         self.assertEqual(ham["special_names"]["flushbuffer_a"], 7)
-        self.assertEqual(ham["cleaning_reservoirs"], ["h2o"])
+        # Cleaning entries are resolved to ids for the backend ('h2o' -> 16).
+        self.assertEqual(ham["cleaning_reservoirs"], [16])
         self.assertIn("interface", ham)
 
     def test_assemble_threads_cleaning_block(self):
@@ -342,12 +343,42 @@ class TestSetupConfigs(unittest.TestCase):
             sorted(r["id"] for r in ham["reservoir_a"]),
             sorted(e["id"] for e in configs.setup_reservoirs(setup)),
         )
-        # The rounds mirror the legacy key, and the block carries the knobs.
-        self.assertEqual(ham["cleaning_reservoirs"], ["h2o"])
-        self.assertEqual(ham["cleaning"]["cleaning_rounds"], ["h2o"])
+        # Cleaning entries are resolved to reservoir ids for the backend
+        # (which keys cleaning on ids); the special-role name 'h2o' -> 16.
+        self.assertEqual(ham["cleaning_reservoirs"], [16])
+        self.assertEqual(ham["cleaning"]["cleaning_rounds"], [16])
         self.assertFalse(ham["cleaning"]["reuse_cleaning_liquid"])
         self.assertEqual(ham["cleaning"]["pre_empty_volume"], 150)
         self.assertEqual(ham["cleaning"]["flush_out_strokes"], 2)
+
+    def test_assemble_cleaning_resolves_friendly_reservoir_names(self):
+        # The cleaning-rounds dropdown offers the design's friendly reservoir
+        # NAMES; those must resolve to ids (the backend keys cleaning on ids
+        # and silently skips an unresolved name). ints and special-role names
+        # resolve too.
+        setup = configs.load_setup("Emulator")
+        ham, _ = configs.assemble_hamilton_config(
+            setup,
+            {
+                "reservoir_names": {1: "PBS", 7: "ImagerA"},
+                "special_names": {"flushbuffer_a": 7, "h2o": 16},
+                "cleaning": {"cleaning_rounds": ["PBS", "h2o", 1]},
+            },
+        )
+        # PBS (friendly name) -> 1, h2o (special) -> 16, 1 (id) -> 1.
+        self.assertEqual(ham["cleaning_reservoirs"], [1, 16, 1])
+        self.assertEqual(ham["cleaning"]["cleaning_rounds"], [1, 16, 1])
+
+    def test_assemble_cleaning_unknown_name_raises(self):
+        setup = configs.load_setup("Emulator")
+        with self.assertRaises(KeyError):
+            configs.assemble_hamilton_config(
+                setup,
+                {
+                    "reservoir_names": {1: "PBS"},
+                    "cleaning": {"cleaning_rounds": ["not-a-reservoir"]},
+                },
+            )
 
     def test_assemble_unknown_reservoir_raises(self):
         setup = configs.load_setup("Emulator")

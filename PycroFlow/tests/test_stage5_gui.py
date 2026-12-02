@@ -1422,6 +1422,64 @@ class TestMonetTab(unittest.TestCase):
         tab.shutdown()
         self.assertTrue(tab._monet_window.closed)
 
+    def _embed_fake_monet_widget(self):
+        """Embed a fake MonetWidget with a `connected` signal + `shutdown`."""
+        from PyQt6.QtWidgets import QWidget
+        from PyQt6.QtCore import pyqtSignal
+
+        fake_monet = types.ModuleType("monet")
+        fake_gui = types.ModuleType("monet.gui")
+
+        class FakeMonetWidget(QWidget):
+            connected = pyqtSignal(object)
+
+            def __init__(self):
+                super().__init__()
+                self.shutdown_calls = 0
+
+            def shutdown(self):
+                self.shutdown_calls += 1
+
+        fake_gui.MonetWidget = FakeMonetWidget
+        fake_monet.gui = fake_gui
+        sys.modules["monet"] = fake_monet
+        sys.modules["monet.gui"] = fake_gui
+        from PycroFlow.gui.tabs.monet_tab import MonetTab
+
+        return MonetTab()
+
+    def test_disconnect_button_releases_monet(self):
+        tab = self._embed_fake_monet_widget()
+        win = tab._monet_window
+        # Disabled until monet reports it has connected.
+        self.assertFalse(tab._disconnect_btn.isEnabled())
+        win.connected.emit(object())  # monet's own Connect finished
+        self.assertTrue(tab._disconnect_btn.isEnabled())
+        # Clicking Disconnect releases monet (shutdown) and disables the button.
+        tab.disconnect_monet()
+        self.assertEqual(win.shutdown_calls, 1)
+        self.assertFalse(tab._monet_connected)
+        self.assertFalse(tab._disconnect_btn.isEnabled())
+
+    def test_run_lock_releases_monet(self):
+        # Starting a run frees the lasers monet holds (and greys its controls).
+        tab = self._embed_fake_monet_widget()
+        win = tab._monet_window
+        win.connected.emit(object())
+        tab.set_run_lock(True)
+        self.assertGreaterEqual(win.shutdown_calls, 1)  # monet released
+        self.assertFalse(tab._embed_container.isEnabled())
+        self.assertFalse(tab._disconnect_btn.isEnabled())
+
+    def test_run_lock_skips_release_when_monet_not_connected(self):
+        # When monet was never connected, a run start must NOT call shutdown()
+        # (its calibration-worker join could block the GUI for nothing).
+        tab = self._embed_fake_monet_widget()
+        win = tab._monet_window
+        tab.set_run_lock(True)  # monet never connected
+        self.assertEqual(win.shutdown_calls, 0)
+        self.assertFalse(tab._embed_container.isEnabled())
+
 
 @unittest.skipUnless(_HAVE_PYQT6, "PyQt6 not installed")
 class TestConnectionFlow(unittest.TestCase):
@@ -1729,6 +1787,45 @@ class TestSchemaForm(unittest.TestCase):
 
         form = SchemaForm(FluidParameters, {})
         self.assertEqual(form.to_dict()["mode"], "tubing_ignore")
+
+    def test_dropdowns_ignore_wheel_scroll(self):
+        # Scrolling the form must not change a dropdown's value: the combo
+        # ignores wheel events (so the value only changes by click-and-pick)
+        # and the choice editors use that no-scroll combo.
+        from PyQt6.QtCore import QPoint, QPointF, Qt
+        from PyQt6.QtGui import QWheelEvent
+        from PycroFlow.gui.widgets.schema_form import (
+            SchemaForm,
+            _ChoiceEditor,
+            _NoScrollComboBox,
+        )
+        from PycroFlow.schemas.experiment_design import FluidParameters
+
+        combo = _NoScrollComboBox()
+        combo.addItems(["a", "b", "c"])
+        combo.setCurrentIndex(1)
+        event = QWheelEvent(
+            QPointF(0, 0),
+            QPointF(0, 0),
+            QPoint(0, 0),
+            QPoint(0, -120),  # one notch "down" — would advance a stock combo
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        combo.wheelEvent(event)
+        self.assertEqual(combo.currentIndex(), 1)  # value unchanged
+        self.assertFalse(event.isAccepted())  # propagates to the scroll area
+
+        # The schema form's choice dropdowns ARE this no-scroll combo (mode has
+        # a fixed choice list).
+        form = SchemaForm(FluidParameters, {})
+        editors = form.findChildren(_ChoiceEditor)
+        self.assertTrue(editors)
+        self.assertTrue(
+            any(isinstance(e._combo, _NoScrollComboBox) for e in editors)
+        )
 
     def test_form_labels_are_left_aligned(self):
         from PyQt6.QtCore import Qt
@@ -2425,10 +2522,35 @@ class TestFluidTab(unittest.TestCase):
         svc.cleaning_plan.return_value = cleaning_plan
         return FluidTab(svc), svc
 
-    def test_fill_calls_service(self):
+    def test_fill_confirm_yes_calls_service_with_progress(self):
+        from unittest.mock import patch
+        from PycroFlow.gui.tabs import fluid_tab as ft
+
         tab, svc = self._tab()
-        tab._on_fill()
+        with patch.object(
+            ft.QMessageBox,
+            "question",
+            return_value=ft.QMessageBox.StandardButton.Yes,
+        ):
+            tab._on_fill()
         svc.fill_tubings.assert_called_once()
+        # A progress callback is threaded through for the status-bar steps.
+        self.assertTrue(
+            callable(svc.fill_tubings.call_args.kwargs.get("progress"))
+        )
+
+    def test_fill_confirm_no_does_nothing(self):
+        from unittest.mock import patch
+        from PycroFlow.gui.tabs import fluid_tab as ft
+
+        tab, svc = self._tab()
+        with patch.object(
+            ft.QMessageBox,
+            "question",
+            return_value=ft.QMessageBox.StandardButton.No,
+        ):
+            tab._on_fill()
+        svc.fill_tubings.assert_not_called()
 
     def test_clean_confirm_yes_calls_service(self):
         from unittest.mock import patch
@@ -2501,7 +2623,11 @@ class TestFluidTab(unittest.TestCase):
             fake.return_value.exec.return_value = QDialog.DialogCode.Accepted
             fake.return_value.selections.return_value = sel
             tab._on_clean()
-        svc.clean_tubings.assert_called_once_with(**sel)
+        svc.clean_tubings.assert_called_once()
+        kwargs = svc.clean_tubings.call_args.kwargs
+        self.assertEqual({k: kwargs[k] for k in sel}, sel)
+        # A progress callback is threaded through for the status-bar steps.
+        self.assertTrue(callable(kwargs.get("progress")))
 
     def test_clean_dialog_cancel_does_nothing(self):
         from unittest.mock import patch
@@ -2823,6 +2949,72 @@ class TestFluidSchematic(unittest.TestCase):
         widget.set_topology({"multiplexer": None, "pumps": {}})
         widget.set_state(None)
         widget.render(pix)
+
+    def test_renders_pump_a_direct_taps(self):
+        from PyQt6.QtGui import QPixmap
+        from PycroFlow.services import SystemService
+        from PycroFlow.gui.widgets.fluid_schematic import FluidSchematic
+
+        svc = SystemService()
+        svc._setup = {
+            "setup": "DistribRig",
+            "fluid": {
+                "pumps": {
+                    "pump_a": {
+                        "address": 1,
+                        "valve_type": "8-5",
+                        "input_pos": None,
+                        "output_pos": 4,
+                    },
+                    "pump_out": {"address": 0, "valve_type": "Y"},
+                },
+                "multiplexer": {
+                    "driver": "hamilton-mvp",
+                    "valves": [{"address": 2, "valve_type": "8-5"}],
+                },
+                "flush_pos": {"inject": 4, "flush": 3},
+                "reservoirs": [
+                    {"id": 1, "valve_pos": {1: 6}},
+                    {"id": 2, "valve_pos": {1: 7}},
+                    {"id": 6, "valve_pos": {2: 1, 1: 5}},
+                ],
+            },
+        }
+        widget = FluidSchematic()
+        widget.resize(900, 460)
+        widget.set_topology(svc.fluid_topology())
+        # pump_a's distribution valve selects port 6 -> reservoir 1 is live.
+        widget.set_state(
+            {
+                "multiplexer": None,
+                "valves": {2: 1, 1: 6},
+                "pump_a": {"valve": 6, "volume": 250.0, "capacity": 500.0},
+                "pump_out": {"valve": "in", "volume": 0.0, "capacity": 5000.0},
+            }
+        )
+        pix = QPixmap(widget.size())
+        widget.render(pix)  # exercises paintEvent with the tap column
+        self.assertFalse(pix.isNull())
+        # The directly-wired reservoirs became hover-testable boxes on the pump
+        # and their single-hop routes are highlightable.
+        self.assertIn(1, widget._res_rects)
+        self.assertIn(2, widget._res_rects)
+        self.assertEqual(widget._routes()[1], [(1, 6)])
+        # A direct tap's tooltip reads as a pump_a valve route, not "ibidi".
+        widget._update_hover_tooltip(1)
+        self.assertIn("port 6", widget.toolTip())
+        self.assertNotIn("ibidi", widget.toolTip())
+        # Double-light guard: pump_a at a DIRECT port (6) while the MVP valve
+        # is parked at reservoir 6's port (1) must NOT light reservoir 6 — its
+        # route is gated on pump_a also being at the mux-feed port (5).
+        routes = widget._topo["valves"]["routes"]
+        self.assertEqual(routes[6], [(2, 1), (1, 5)])
+        self.assertIsNone(
+            FluidSchematic._active_reservoir(routes, {2: 1, 1: 6})
+        )
+        self.assertEqual(
+            FluidSchematic._active_reservoir(routes, {2: 1, 1: 5}), 6
+        )
 
     def test_reservoir_labels_render_names_and_dim_unused(self):
         from PyQt6.QtGui import QPixmap
@@ -3382,6 +3574,38 @@ class TestCleaningDialog(unittest.TestCase):
         from PycroFlow.gui.widgets.clean_dialog import CleaningDialog
 
         return CleaningDialog(self._plan())
+
+    def test_wash_buffer_makes_default_view_actionable(self):
+        # With no dedicated cleaning rounds, the wash buffer is offered and
+        # checked by default, so Default mode (0 pre-empty) is runnable without
+        # switching to Custom — the start-of-experiment rinse case.
+        from PyQt6.QtWidgets import QDialogButtonBox
+        from PycroFlow.gui.widgets.clean_dialog import CleaningDialog
+
+        plan = self._plan()
+        plan["cleaning_rounds"] = []
+        plan["wash_buffer"] = {"entry": 6, "id": 6, "name": "PBS"}
+        plan["default_pre_empty"] = 0.0
+        dlg = CleaningDialog(plan, require_confirm=False)
+        ok = dlg._buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self.assertTrue(ok.isEnabled())  # runnable in the DEFAULT view
+        sel = dlg.selections()
+        self.assertEqual(sel["cleaning_reservoirs"], [6])  # rinse with PBS
+        self.assertEqual(sel["pre_empty_volumes"], {1: 0.0})  # no retract
+        # It opens at a usable size, not the tiny table size-hint.
+        self.assertGreaterEqual(dlg.size().width(), 700)
+
+    def test_wash_buffer_offered_but_unchecked_when_rounds_exist(self):
+        # When cleaning rounds ARE configured, the wash buffer is still offered
+        # but not checked by default (don't change configured behaviour).
+        from PycroFlow.gui.widgets.clean_dialog import CleaningDialog
+
+        plan = self._plan()  # has an h2o cleaning round
+        plan["wash_buffer"] = {"entry": 6, "id": 6, "name": "PBS"}
+        dlg = CleaningDialog(plan, require_confirm=False)
+        checked = dlg.selections()["cleaning_reservoirs"]
+        self.assertIn("h2o", checked)
+        self.assertNotIn(6, checked)
 
     def test_defaults_check_used_reservoirs_only(self):
         sel = self._dialog().selections()

@@ -1239,6 +1239,17 @@ class LegacyArchitecture(AbstractSystem):
         cleaning = set(cleaning_ids)
         return [rid for rid in self.reservoir_a.keys() if rid not in cleaning]
 
+    def _res_label(self, rid):
+        """Friendly label for a reservoir id (name if known, else id)."""
+        names = getattr(self, "_reservoir_names", {}) or {}
+        name = names.get(rid) or names.get(str(rid))
+        if not name:
+            for sname, sid in (self.special_names or {}).items():
+                if sid == rid:
+                    name = sname
+                    break
+        return name or "reservoir {}".format(rid)
+
     def clean_tubings(
         self,
         cleaning_reservoirs=None,
@@ -1250,6 +1261,7 @@ class LegacyArchitecture(AbstractSystem):
         confirm=True,
         flush_out_strokes=None,
         res_to_clean=None,
+        progress=None,
     ):
         """Clean all tubings by pumping cleaning liquids through paths.
 
@@ -1440,6 +1452,10 @@ class LegacyArchitecture(AbstractSystem):
         if confirm:
             input("Press Enter to confirm and continue...")
 
+        # Step reporting for a GUI status bar (no-op when not given).
+        report = progress if callable(progress) else (lambda *_: None)
+        report("Starting tubing cleaning…")
+
         # Pre-empty: push leftover protocol liquid out of all reservoirs
         if max_reservoir_vol is not None:
             self._clean_tubings_pre_empty(
@@ -1448,6 +1464,7 @@ class LegacyArchitecture(AbstractSystem):
                 velocity,
                 delay,
                 flush_out_strokes=flush_out_strokes,
+                report=report,
             )
 
         if mode == "chain":
@@ -1458,6 +1475,7 @@ class LegacyArchitecture(AbstractSystem):
                 velocity,
                 delay,
                 flush_out_strokes=flush_out_strokes,
+                report=report,
             )
         elif mode == "individual":
             self._clean_tubings_individual(
@@ -1467,6 +1485,7 @@ class LegacyArchitecture(AbstractSystem):
                 velocity,
                 delay,
                 flush_out_strokes=flush_out_strokes,
+                report=report,
             )
         else:
             raise ValueError(
@@ -1474,6 +1493,7 @@ class LegacyArchitecture(AbstractSystem):
                 f'Use "chain" or "individual".'
             )
 
+        report("Cleaning complete")
         print("Tubing cleaning procedure complete.")
 
     def _sample_side_flushvalve(self):
@@ -1501,6 +1521,7 @@ class LegacyArchitecture(AbstractSystem):
         velocity,
         delay,
         flush_out_strokes=1,
+        report=None,
     ):
         """Empty leftover protocol liquid from all reservoirs before
         cleaning. For each reservoir, pump up to max_reservoir_vol
@@ -1525,6 +1546,8 @@ class LegacyArchitecture(AbstractSystem):
                 continue
             vol = self._calc_vol_to_inlet(res_id) + per_res_vol
             logger.debug(f"  Emptying reservoir {res_id} ({vol} ul)")
+            if report:
+                report("Pre-emptying {}…".format(self._res_label(res_id)))
 
             # Push from reservoir out through the sample needle (pump_a to
             # its output port; _sample_side_flushvalve avoids re-routing it to
@@ -1556,6 +1579,7 @@ class LegacyArchitecture(AbstractSystem):
         velocity,
         delay,
         flush_out_strokes=1,
+        report=None,
     ):
         """Chain mode: pump cleaning liquid from tank into the first
         reservoir, shuttle it through all reservoirs, then push out.
@@ -1574,6 +1598,10 @@ class LegacyArchitecture(AbstractSystem):
                 f"Cleaning with liquid from reservoir " f"{clean_res_id}"
             )
             print(f"Cleaning with liquid from reservoir {clean_res_id}")
+            if report:
+                report(
+                    "Cleaning with {}…".format(self._res_label(clean_res_id))
+                )
 
             # 1. Pump cleaning liquid from tank into first reservoir
             first_res = res_to_clean[0]
@@ -1608,6 +1636,8 @@ class LegacyArchitecture(AbstractSystem):
             # 3. Push from last reservoir out through the sample needle
             last_res = res_to_clean[-1]
             logger.debug(f"  Pushing from reservoir {last_res} to needle")
+            if report:
+                report("Flushing out to waste…")
             self._pump(
                 self.pump_a,
                 fill_vol,
@@ -1635,6 +1665,7 @@ class LegacyArchitecture(AbstractSystem):
         velocity,
         delay,
         flush_out_strokes=1,
+        report=None,
     ):
         """Individual mode: for each reservoir, pump fresh cleaning
         liquid from tank, push it through that reservoir's full path
@@ -1645,9 +1676,16 @@ class LegacyArchitecture(AbstractSystem):
                 f"Cleaning with liquid from reservoir " f"{clean_res_id}"
             )
             print(f"Cleaning with liquid from reservoir {clean_res_id}")
+            liquid = self._res_label(clean_res_id)
 
             for res_id in res_to_clean:
                 logger.debug(f"  Cleaning path of reservoir {res_id}")
+                if report:
+                    report(
+                        "Cleaning {} with {}…".format(
+                            self._res_label(res_id), liquid
+                        )
+                    )
 
                 fill_vol = self._calc_vol_to_inlet(res_id) + extra_vol
 
@@ -2373,6 +2411,7 @@ class LegacyArchitecture(AbstractSystem):
         velocity=None,
         include_flushwaste=False,
         delay=0,
+        progress=None,
     ):
         """Fill the tubings with the liquids of their reservoirs.
 
@@ -2398,6 +2437,8 @@ class LegacyArchitecture(AbstractSystem):
             The total volume moved.
         """
         total_vol = 0
+        report = progress if callable(progress) else (lambda *_: None)
+        report("Starting tubing fill…")
         clean_liquids = ["rbs", "ipa", "h2o", "empty"]
         clid = [
             self.special_names[cl]
@@ -2419,6 +2460,7 @@ class LegacyArchitecture(AbstractSystem):
             # take care of the flushbuffer last
             if res_id in res_exceptions:
                 continue
+            report("Filling from {}…".format(self._res_label(res_id)))
             # vol = self.tubing_config.get_reservoir_to_pump(res_id, 'a')
             vol = self.tubing_config.get_reservoir_to_closest_valve(res_id)
             vol += extra_vol
@@ -2461,6 +2503,7 @@ class LegacyArchitecture(AbstractSystem):
             post_fill_flushbuffer = False
 
         if post_fill_flushbuffer:
+            report("Filling central tubing with flush buffer…")
             # now, flush everything with the flushbuffer
             vol = self.tubing_config.get_reservoir_to_pump(
                 "flushbuffer_a", "a"
@@ -2481,6 +2524,7 @@ class LegacyArchitecture(AbstractSystem):
                 dispense_flushvalve=self._sample_side_flushvalve(),
                 delay=delay,
             )
+        report("Fill complete")
         return total_vol
 
     def fill_tubings_reverse(

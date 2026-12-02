@@ -415,6 +415,36 @@ class TestOptionalDarkframes(unittest.TestCase):
         design = validate_experiment_design(design).model_dump(by_alias=True)
         return pprot.ProtocolBuilder().build_protocol(design)
 
+    def test_acquire_entries_carry_round_role_target(self):
+        # The imaging system formats dataset names from these structured
+        # fields (filename_template) and routes dark movies to supporting_data.
+        proto = self._protocol(darkframes=10)
+        acqs = [e for e in self._entries(proto) if e["$type"] == "acquire"]
+        mains = [
+            e
+            for e in acqs
+            if not e.get("monitoring") and e.get("role") != "dark"
+        ]
+        darks = [e for e in acqs if e.get("role") == "dark"]
+        self.assertTrue(mains and darks)
+        for e in mains:
+            self.assertIsInstance(e.get("round"), int)
+            self.assertIn(e.get("target"), ("I1", "I2"))
+            # 'acquisition' is the default, so it is left off the entry.
+            self.assertIsNone(e.get("role"))
+        for e in darks:
+            self.assertIsInstance(e.get("round"), int)
+            self.assertIn(e.get("target"), ("I1", "I2"))
+
+    def test_monitor_acquisitions_tagged_role_monitor(self):
+        proto = self._monitor_protocol()
+        monitors = [
+            e for e in proto["img"]["protocol_entries"] if e.get("monitoring")
+        ]
+        self.assertTrue(monitors)
+        for m in monitors:
+            self.assertEqual(m.get("role"), "monitor")
+
     def test_monitor_fluid_inserts_concurrent_acquisitions(self):
         from PycroFlow.schemas import check_runnable
 

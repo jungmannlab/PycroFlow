@@ -829,6 +829,60 @@ class TestSystemService(unittest.TestCase):
         # Mercury wires a flush_waste sink (pump_a -> flush_waste).
         self.assertTrue(topo["flush_waste"])
 
+    def test_fluid_topology_pump_a_direct_reservoirs(self):
+        # A pump_a with an N-port distribution valve carries reservoirs on its
+        # own ports; the topology exposes those taps + the valve's
+        # sample/waste/mux ports so the schematic can draw them on the pump.
+        svc = SystemService()
+        svc._setup = {
+            "setup": "DistribRig",
+            "fluid": {
+                "pumps": {
+                    "pump_a": {
+                        "address": 1,
+                        "valve_type": "8-5",
+                        "input_pos": None,
+                        "output_pos": 4,
+                    },
+                    "pump_out": {"address": 0, "valve_type": "Y"},
+                },
+                "multiplexer": {
+                    "driver": "hamilton-mvp",
+                    "valves": [{"address": 2, "valve_type": "8-5"}],
+                },
+                "flush_pos": {"inject": 4, "flush": 3},
+                "reservoirs": [
+                    {"id": 1, "valve_pos": {1: 6}},
+                    {"id": 2, "valve_pos": {1: 7}},
+                    {"id": 6, "valve_pos": {2: 1, 1: 5}},
+                    {"id": 7, "valve_pos": {2: 2, 1: 5}},
+                ],
+            },
+        }
+        topo = svc.fluid_topology()
+        d = topo["pump_a_direct"]
+        self.assertEqual(d["address"], 1)
+        # R1/R2 tap pump_a ports 6/7 directly; R6/R7 go through the MVP, so
+        # they are NOT direct taps (only the bridge port 5 is noted).
+        self.assertEqual(d["taps"], {6: 1, 7: 2})
+        self.assertEqual(d["routes"][1], [(1, 6)])
+        self.assertEqual(d["routes"][2], [(1, 7)])
+        self.assertNotIn(6, d["routes"])
+        self.assertNotIn(7, d["routes"])
+        self.assertEqual((d["sample_port"], d["waste_port"]), (4, 3))
+        self.assertEqual(d["mux_port"], 5)
+        # The MVP routes are gated on pump_a's bridge port (5), so an MVP
+        # reservoir only reads as live when pump_a also selects the mux feed —
+        # not merely when its own rotary valve is parked (avoids double-light).
+        self.assertEqual(topo["valves"]["routes"][6], [(2, 1), (1, 5)])
+        self.assertEqual(topo["valves"]["routes"][7], [(2, 2), (1, 5)])
+
+    def test_fluid_topology_pump_a_direct_none_for_y_valve(self):
+        # A plain Y-valve pump_a has no direct reservoir ports.
+        svc = SystemService()
+        svc.load_setup("Mercury")
+        self.assertIsNone(svc.fluid_topology()["pump_a_direct"])
+
     def test_fluid_waste_labels_track_extraction_and_flush(self):
         svc = SystemService()
         svc.load_setup("IbidiEmulator")

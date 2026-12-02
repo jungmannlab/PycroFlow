@@ -112,6 +112,13 @@ class AcquireEntry(BaseModel):
     kind: Literal["acquire"] = Field(alias="$type")
     frames: int
     t_exp: float
+    # Optional structured provenance the imaging system formats the dataset
+    # name from (filename_template) and routes supporting data by. Absent for
+    # experiment types not yet wired to emit them (the imaging system then
+    # falls back to ``message``).
+    round: Optional[int] = None
+    role: Optional[str] = None
+    target: Optional[str] = None
 
 
 # --- Illumination-subsystem entries --------------------------------------

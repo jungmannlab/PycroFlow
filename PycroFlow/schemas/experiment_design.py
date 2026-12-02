@@ -534,10 +534,33 @@ class ImgSettings(BaseModel):
         tooltip=(
             "Acquire every position saved in Micro-Manager's position list "
             "at each imaging step: the stage visits each position (PFS "
-            "re-engaged) and records one movie per position into its own "
-            "*_pos<N> dataset folder. Save the position list in MM before "
-            "starting the run; all positions are imaged before the round "
-            "signals the fluid exchange."
+            "re-engaged) and records one movie per position. Save the "
+            "position list in MM before starting the run; all positions are "
+            "imaged before the round signals the fluid exchange."
+        ),
+    )
+    folder_structure: Literal["flat", "by_round", "by_position"] = _field(
+        "flat",
+        choices=["flat", "by_round", "by_position"],
+        tooltip=(
+            "How per-round / per-position movies are laid out under the run "
+            "folder. 'flat': one dataset folder each, position as a '_posN' "
+            "suffix. 'by_round': one folder per round, positions nested "
+            "inside (round/posN). 'by_position': one folder per position, "
+            "rounds nested inside (posN/round). With a single position no "
+            "position sub-folder or suffix is added. Dark-round and "
+            "wash-monitor movies and all PFS logs always go under "
+            "'supporting_data/'."
+        ),
+    )
+    filename_template: str = _field(
+        "round{round}_{name}",
+        tooltip=(
+            "Dataset-folder name template for round movies. Placeholders: "
+            "{round} (round index), {name} (imager/target), {role} "
+            "(acquisition/dark/monitor), {pos} (position index). Default "
+            "'round{round}_{name}'. When 'flat' and {pos} is not in the "
+            "template, a '_posN' suffix is appended for multi-position runs."
         ),
     )
 

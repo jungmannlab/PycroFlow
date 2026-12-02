@@ -210,6 +210,13 @@ class LegacyArchitectureTest(unittest.TestCase):
         total = self.la.fill_tubings(extra_vol=10)
         self.assertGreater(total, 0)
 
+    def test_fill_tubings_reports_progress(self):
+        steps = []
+        self.la.fill_tubings(extra_vol=10, progress=steps.append)
+        self.assertTrue(any("Starting" in s for s in steps))
+        self.assertTrue(any("Filling from" in s for s in steps))
+        self.assertIn("Fill complete", steps)
+
     def test_flush(self):
         before = len(self.fake.command_log)
         self.la._flush(flushfactor=1)
@@ -266,6 +273,21 @@ class LegacyArchitectureTest(unittest.TestCase):
             self.la.clean_tubings(
                 cleaning_reservoirs=[3], res_to_clean=[3], confirm=False
             )
+
+    def test_clean_tubings_reports_progress(self):
+        # The progress callback receives the procedure's step messages (for the
+        # GUI status bar). The pump-heavy helper is patched out.
+        steps = []
+        with patch.object(self.la, "_clean_tubings_chain"):
+            self.la.clean_tubings(
+                cleaning_reservoirs=[3],
+                res_to_clean=[0],
+                mode="chain",
+                confirm=False,
+                progress=steps.append,
+            )
+        self.assertTrue(any("Starting" in s for s in steps))
+        self.assertIn("Cleaning complete", steps)
 
     def test_clean_tubings_forwards_pre_empty_dict(self):
         pre_empty = {0: 50, 1: 0}
