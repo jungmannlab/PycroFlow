@@ -246,6 +246,46 @@ class SystemServiceTest(unittest.TestCase):
             [{"entry": "h2o", "id": 9, "name": "h2o"}],
         )
 
+    def test_clean_tubings_forwards_progress(self):
+        fluid = MagicMock()
+        svc = SystemService(fluid_system=fluid)
+        cb = lambda *_: None  # noqa: E731
+        svc.clean_tubings(progress=cb)
+        fluid.clean_tubings.assert_called_once_with(confirm=False, progress=cb)
+
+    def test_cleaning_plan_offers_wired_wash_buffer(self):
+        # The setup's flush/wash buffer (flushbuffer_a) is offered as an
+        # always-available rinse liquid when it is wired and not already a
+        # cleaning tank — so a plain rinse is possible with no cleaning rounds.
+        # reservoir_a is a real ReservoirDict (as on a connected rig): it has
+        # no __contains__, so cleaning_plan must test membership via keys().
+        from PycroFlow.hamilton_components import Reservoir, ReservoirDict
+
+        res = ReservoirDict()
+        res.add(Reservoir(1, {}))
+        res.add(Reservoir(8, {}))
+
+        class _FakeFluid:
+            cleaning_config = {}
+            cleaning_reservoirs = []
+            special_names = {"flushbuffer_a": 8}
+            _reservoir_names = {8: "PBS"}
+            reservoir_totals = {}
+            reservoir_a = res
+
+            def _resolve_cleaning_reservoir_ids(self, rounds):
+                return [r for r in rounds if isinstance(r, int)]
+
+            def _calc_vol_to_inlet(self, rid):
+                return 10.0
+
+        plan = SystemService(fluid_system=_FakeFluid()).cleaning_plan()
+        self.assertEqual(
+            plan["wash_buffer"], {"entry": 8, "id": 8, "name": "PBS"}
+        )
+        # No dedicated cleaning rounds here.
+        self.assertEqual(plan["cleaning_rounds"], [])
+
     def test_cleaning_plan_none_without_fluid(self):
         self.assertIsNone(SystemService().cleaning_plan())
 

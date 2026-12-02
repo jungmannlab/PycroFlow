@@ -457,9 +457,12 @@ class SystemService:
 
     # --- Fluid ---------------------------------------------------------
 
-    def fill_tubings(self) -> None:
+    def fill_tubings(self, progress=None) -> None:
         self._require("fluid_system")
-        self.fluid_system.fill_tubings()
+        kwargs = {}
+        if progress is not None:
+            kwargs["progress"] = progress
+        self.fluid_system.fill_tubings(**kwargs)
 
     def clean_tubings(
         self,
@@ -467,6 +470,7 @@ class SystemService:
         res_to_clean=None,
         cleaning_reservoirs=None,
         pre_empty_volumes=None,
+        progress=None,
     ) -> None:
         """Run the tubing-cleaning procedure.
 
@@ -499,6 +503,8 @@ class SystemService:
             kwargs["cleaning_reservoirs"] = cleaning_reservoirs
         if pre_empty_volumes is not None:
             kwargs["max_reservoir_vol"] = pre_empty_volumes
+        if progress is not None:
+            kwargs["progress"] = progress
         self.fluid_system.clean_tubings(**kwargs)
 
     def cleaning_plan(self):
@@ -580,9 +586,27 @@ class SystemService:
                     "name": entry if isinstance(entry, str) else _name(rid),
                 }
             )
+        # The setup's flush/wash buffer, offered as an always-available rinse
+        # liquid in the clean dialog (so a plain tubing rinse is possible with
+        # no dedicated cleaning rounds configured).
+        wash_id = (getattr(fs, "special_names", {}) or {}).get("flushbuffer_a")
+        # reservoir_a is a ReservoirDict (no __contains__); test against keys().
+        wired = set((getattr(fs, "reservoir_a", {}) or {}).keys())
+        wash_buffer = None
+        if (
+            wash_id is not None
+            and wash_id in wired
+            and wash_id not in clean_ids
+        ):
+            wash_buffer = {
+                "entry": wash_id,
+                "id": wash_id,
+                "name": _name(wash_id) or "flush buffer",
+            }
         return {
             "reservoirs": reservoirs,
             "cleaning_rounds": cleaning_rounds,
+            "wash_buffer": wash_buffer,
             "default_pre_empty": cfg.get("pre_empty_volume"),
             "default_load": cfg.get("default_reservoir_load"),
         }

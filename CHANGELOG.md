@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Clean-tubings dialog is usable out of the box.** It now opens at a
+  sensible size (no more resizing to see the table), carries a short preamble
+  explaining what the procedure does, and always offers the setup's flush/wash
+  buffer as a selectable rinse liquid — checked by default when no dedicated
+  cleaning rounds are configured, so a start-of-experiment tubing rinse runs
+  straight from the Default view (0 pre-empty, no retraction) without switching
+  to Custom. The clean procedure now reports each step (pre-emptying /
+  cleaning-with / flushing) to the main-window status bar as it runs.
+- **Fill-tubings now explains itself and shows progress.** Clicking "Fill
+  tubings" first shows a short confirmation describing what it does (prime each
+  reservoir's tubing, then flush the central tubing with buffer), and the
+  procedure reports each step (filling from each reservoir, then the central
+  flush) to the main-window status bar as it runs.
+
 ### Fixed
 
 - **Cleaning-reservoir selection by name now works.** The cleaning-rounds

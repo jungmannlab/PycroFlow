@@ -2464,10 +2464,35 @@ class TestFluidTab(unittest.TestCase):
         svc.cleaning_plan.return_value = cleaning_plan
         return FluidTab(svc), svc
 
-    def test_fill_calls_service(self):
+    def test_fill_confirm_yes_calls_service_with_progress(self):
+        from unittest.mock import patch
+        from PycroFlow.gui.tabs import fluid_tab as ft
+
         tab, svc = self._tab()
-        tab._on_fill()
+        with patch.object(
+            ft.QMessageBox,
+            "question",
+            return_value=ft.QMessageBox.StandardButton.Yes,
+        ):
+            tab._on_fill()
         svc.fill_tubings.assert_called_once()
+        # A progress callback is threaded through for the status-bar steps.
+        self.assertTrue(
+            callable(svc.fill_tubings.call_args.kwargs.get("progress"))
+        )
+
+    def test_fill_confirm_no_does_nothing(self):
+        from unittest.mock import patch
+        from PycroFlow.gui.tabs import fluid_tab as ft
+
+        tab, svc = self._tab()
+        with patch.object(
+            ft.QMessageBox,
+            "question",
+            return_value=ft.QMessageBox.StandardButton.No,
+        ):
+            tab._on_fill()
+        svc.fill_tubings.assert_not_called()
 
     def test_clean_confirm_yes_calls_service(self):
         from unittest.mock import patch
@@ -2540,7 +2565,11 @@ class TestFluidTab(unittest.TestCase):
             fake.return_value.exec.return_value = QDialog.DialogCode.Accepted
             fake.return_value.selections.return_value = sel
             tab._on_clean()
-        svc.clean_tubings.assert_called_once_with(**sel)
+        svc.clean_tubings.assert_called_once()
+        kwargs = svc.clean_tubings.call_args.kwargs
+        self.assertEqual({k: kwargs[k] for k in sel}, sel)
+        # A progress callback is threaded through for the status-bar steps.
+        self.assertTrue(callable(kwargs.get("progress")))
 
     def test_clean_dialog_cancel_does_nothing(self):
         from unittest.mock import patch
@@ -3487,6 +3516,38 @@ class TestCleaningDialog(unittest.TestCase):
         from PycroFlow.gui.widgets.clean_dialog import CleaningDialog
 
         return CleaningDialog(self._plan())
+
+    def test_wash_buffer_makes_default_view_actionable(self):
+        # With no dedicated cleaning rounds, the wash buffer is offered and
+        # checked by default, so Default mode (0 pre-empty) is runnable without
+        # switching to Custom — the start-of-experiment rinse case.
+        from PyQt6.QtWidgets import QDialogButtonBox
+        from PycroFlow.gui.widgets.clean_dialog import CleaningDialog
+
+        plan = self._plan()
+        plan["cleaning_rounds"] = []
+        plan["wash_buffer"] = {"entry": 6, "id": 6, "name": "PBS"}
+        plan["default_pre_empty"] = 0.0
+        dlg = CleaningDialog(plan, require_confirm=False)
+        ok = dlg._buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self.assertTrue(ok.isEnabled())  # runnable in the DEFAULT view
+        sel = dlg.selections()
+        self.assertEqual(sel["cleaning_reservoirs"], [6])  # rinse with PBS
+        self.assertEqual(sel["pre_empty_volumes"], {1: 0.0})  # no retract
+        # It opens at a usable size, not the tiny table size-hint.
+        self.assertGreaterEqual(dlg.size().width(), 700)
+
+    def test_wash_buffer_offered_but_unchecked_when_rounds_exist(self):
+        # When cleaning rounds ARE configured, the wash buffer is still offered
+        # but not checked by default (don't change configured behaviour).
+        from PycroFlow.gui.widgets.clean_dialog import CleaningDialog
+
+        plan = self._plan()  # has an h2o cleaning round
+        plan["wash_buffer"] = {"entry": 6, "id": 6, "name": "PBS"}
+        dlg = CleaningDialog(plan, require_confirm=False)
+        checked = dlg.selections()["cleaning_reservoirs"]
+        self.assertIn("h2o", checked)
+        self.assertNotIn(6, checked)
 
     def test_defaults_check_used_reservoirs_only(self):
         sel = self._dialog().selections()
