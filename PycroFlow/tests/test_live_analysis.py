@@ -742,6 +742,27 @@ class TestArchive(unittest.TestCase):
             # Local copy deleted ONLY after the archived copy is confirmed.
             self.assertFalse(os.path.exists(src))
 
+    def test_dest_name_overrides_source_basename(self):
+        # Under a nested folder_structure the dataset basename (e.g. 'pos0') is
+        # not unique across rounds; dest_name (the FOV's unique name) keeps a
+        # later FOV from overwriting an earlier archived movie.
+        with tempfile.TemporaryDirectory() as tmp:
+            ds = os.path.join(tmp, "round0_X", "pos0")
+            os.makedirs(ds)
+            with open(os.path.join(ds, "f.tif"), "wb") as fh:
+                fh.write(os.urandom(1024))
+            archive_dir = os.path.join(tmp, "archive")
+            res = archive_movie(
+                ds,
+                archive_dir,
+                write_target=WRITE_TARGET_LOCAL,
+                dest_name="round0_X_pos0",
+            )
+            self.assertTrue(res.verified)
+            self.assertEqual(
+                res.dest, os.path.join(archive_dir, "round0_X_pos0")
+            )
+
     def test_pool_write_target_skips_move(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = os.path.join(tmp, "movie.tif")

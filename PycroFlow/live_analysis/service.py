@@ -465,6 +465,9 @@ class LiveAnalysisService:
                     cfg.movie_source_path,
                     cfg.archive_dir,
                     write_target=cfg.write_target,
+                    # Key the archive on the FOV's unique name, not the dataset
+                    # basename (which is non-unique under a nested layout).
+                    dest_name=cfg.fov_fields.get("name"),
                 )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("archive step raised: {!r}".format(exc))

@@ -37,6 +37,28 @@ from pydantic_core import PydanticUndefined
 
 from PycroFlow.schemas.experiment_design import field_meta
 
+
+class _NoScrollComboBox(QComboBox):
+    """A combo box that ignores mouse-wheel scrolling over the closed control.
+
+    Scrolling through a long form puts the cursor over many dropdowns in turn;
+    with the default behaviour each wheel notch silently changes the value
+    under the cursor. Ignoring the wheel event means the value only changes by
+    clicking the box and picking an entry, and the wheel instead scrolls the
+    enclosing form. The open popup list still scrolls normally (its wheel
+    events go to the popup view, not here).
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Don't grab focus on hover/wheel either, so wheeling over the box
+        # doesn't steal focus from the scrolling form.
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def wheelEvent(self, event):  # noqa: N802 (Qt override)
+        event.ignore()
+
+
 # --- type helpers --------------------------------------------------------
 
 _NONE = type(None)
@@ -234,7 +256,7 @@ class _ChoiceEditor(QWidget):
             opts.append(str(value))
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        self._combo = QComboBox()
+        self._combo = _NoScrollComboBox()
         self._combo.setEditable(allow_custom)
         if allow_custom:
             # Typing a value must not silently add it to the option list.
@@ -472,7 +494,7 @@ class _MappingEditor(QGroupBox):
             opts = [str(c) for c in choices]
             if val not in (None, "") and str(val) not in opts:
                 opts.append(str(val))
-            combo = QComboBox()
+            combo = _NoScrollComboBox()
             combo.addItems(opts)
             idx = combo.findText("" if val in (None, "") else str(val))
             if idx >= 0:
@@ -679,7 +701,7 @@ class _UnionModelEditor(QGroupBox):
         self._lay = QVBoxLayout(self)
         head = QHBoxLayout()
         head.addWidget(QLabel("type:"))
-        self._combo = QComboBox()
+        self._combo = _NoScrollComboBox()
         self._combo.addItems(list(self._by_label))
         head.addWidget(self._combo, 1)
         self._lay.addLayout(head)

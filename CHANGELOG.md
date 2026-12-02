@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Cleaning-reservoir selection by name now works.** The cleaning-rounds
+  dropdown offers the design's friendly reservoir *names*, but the fluid
+  backend keys cleaning on reservoir *ids* and silently skipped any name it
+  couldn't resolve (it only knew the fixed-role `special_names` like `h2o`), so
+  picking a reservoir by its friendly name cleaned nothing.
+  `assemble_hamilton_config` now resolves every cleaning entry — int id,
+  special-role name, or friendly reservoir name — to an id before handing it to
+  the backend (an unknown name raises at connect instead of silently
+  no-op'ing).
+- **Scrolling the Experiment Design / Setup form no longer changes dropdown
+  values.** The schema-driven form's dropdowns ignore mouse-wheel scrolling
+  over the (closed) control, so scrolling through a long form passes the wheel
+  to the scroll area instead of silently changing whichever dropdown is under
+  the cursor. Values now change only by clicking the box and picking an entry;
+  the open dropdown list still scrolls normally.
+
 ### Added
 
 - **PycroFlow logo + app icon.** A line-art logo in the Picasso/monet family
@@ -17,6 +35,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   taskbar icon, the frozen `pycroflow-gui.exe` embeds it (so Explorer and the
   Start-menu/desktop shortcuts show it), and the Windows installer carries it
   (`SetupIconFile`).
+- **Imaging results are restructured for findability, and the layout is
+  configurable.** Dark-round and wash-monitor movies and every PFS `.xlsx`
+  log now go under a `supporting_data/` sub-folder, so the primary round
+  movies sit uncluttered at the run-folder top level. Two new Experiment
+  Design fields under `img.settings` control the rest: `folder_structure`
+  (`flat` / `by_round` / `by_position`) lays out multi-position / multi-round
+  movies (with no position sub-folder or suffix when only one position is
+  used), and `filename_template` names each dataset folder from
+  `{round}`/`{name}`/`{role}`/`{pos}` (default `round{round}_{name}`). The old
+  `prtclstep{i}_` dataset-name prefix is gone. The builder now stamps each
+  `acquire` entry with structured `round` / `role` / `target` provenance (the
+  imaging system falls back to the step message for entry types that don't
+  supply them). Supporting-role movies are role-prefixed so a round's dark
+  movie never shares a name (and PFS log / live-FOV id) with its main movie,
+  and the per-FOV raw-movie archive is keyed on the FOV's unique name so a
+  nested layout can't make a later FOV overwrite an earlier archived movie.
+- **Fluid schematic shows reservoirs wired directly on pump_a.** When pump_a
+  carries an N-port distribution valve (rather than a simple Y valve), it also
+  multiplexes reservoirs on its own ports and selects the sample / waste legs.
+  The Fluid tab's live schematic now draws those directly-wired reservoirs as a
+  column of taps on pump_a's inlet (the multiplexer feed joins their rail from
+  above), draws pump_a's own route to waste, and lights whichever leg — a
+  direct tap, the multiplexer feed, the sample or the waste leg — pump_a's
+  valve currently selects (`SystemService.fluid_topology` gains a
+  `pump_a_direct` block). Plain Y-valve setups are unchanged.
+
+### Changed
+
+- **Setup schema accepts distribution-valve pump positions.** A pump whose
+  head carries an N-port distribution valve (rather than a simple Y valve)
+  addresses that valve by integer position and may aspirate without switching
+  it. `SetupConfig` now types `pumps.pump_a/pump_out.input_pos` / `output_pos`
+  and `flush_pos.inject` / `flush` as `int | str` (`input_pos` also nullable),
+  so such rigs validate and load in the structured Setup-tab editor instead of
+  being rejected. Y-valve `'in'`/`'out'` names are unaffected (not coerced to
+  int).
 
 ## [0.3.7] - 2026-11-18
 

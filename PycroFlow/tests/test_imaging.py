@@ -133,9 +133,13 @@ class TestImaging(unittest.TestCase):
         # to the entry's t_exp.
         self.assertGreater(self.mock_acquisition.call_count, calls_before)
         self.mock_core.set_exposure.assert_any_call(100)
-        # A PFS log was written next to the acquisition.
+        # The dataset name drops the old 'prtclstep{i}' prefix (here the entry
+        # has no structured fields, so it falls back to the message), and its
+        # PFS log lands under supporting_data/ rather than beside the movie.
         pfs_log = os.path.join(
-            isy.config["save_dir"], "prtclstep0_round_1_pfs.xlsx"
+            isy.config["save_dir"],
+            "supporting_data",
+            "round_1_pfs.xlsx",
         )
         self.assertTrue(os.path.isfile(pfs_log))
 
@@ -157,7 +161,7 @@ class TestImaging(unittest.TestCase):
         ]
         isy._assign_protocol(proto)
         # Stub the actual recording — we only care about the overlay arming.
-        isy.do_all_recodrings = lambda *a, **k: None
+        isy.do_all_recordings = lambda *a, **k: None
         isy.prepare_savedir = lambda *a, **k: None
         isy._savedir_ready = True
 
@@ -197,6 +201,104 @@ class TestImaging(unittest.TestCase):
         self.assertEqual(out2.dtype, frame.dtype)
         self.assertFalse(np.array_equal(out2, frame))
         self.assertTrue(np.array_equal(out2[:30], frame[:30]))  # top untouched
+
+
+class TestResultsLayout(unittest.TestCase):
+    """The dataset-folder naming / supporting-data planner (pure, no MM)."""
+
+    SD = "/run"
+    SUP = "/run/supporting_data"
+
+    def _plan(self, pentry, n, structure="flat", tmpl="round{round}_{name}"):
+        return pim.plan_acquisition_targets(
+            pentry,
+            save_dir=self.SD,
+            supporting_dir=self.SUP,
+            n_positions=n,
+            folder_structure=structure,
+            filename_template=tmpl,
+        )
+
+    def _main(self, **kw):
+        e = {
+            "$type": "acquire",
+            "round": 0,
+            "target": "ALFA-L1",
+            "role": "acquisition",
+            "message": "round_img-0-ALFA-L1",
+        }
+        e.update(kw)
+        return e
+
+    def test_single_position_has_no_pos_suffix_or_subfolder(self):
+        # One (or zero) position -> no _posN suffix and no position sub-folder.
+        for n in (0, 1):
+            self.assertEqual(
+                self._plan(self._main(), n),
+                [(self.SD, "round0_ALFA-L1", "round0_ALFA-L1")],
+            )
+
+    def test_flat_multi_position_suffixes_pos(self):
+        got = self._plan(self._main(), 2)
+        self.assertEqual(
+            got,
+            [
+                (self.SD, "round0_ALFA-L1_pos0", "round0_ALFA-L1_pos0"),
+                (self.SD, "round0_ALFA-L1_pos1", "round0_ALFA-L1_pos1"),
+            ],
+        )
+
+    def test_by_round_nests_positions_under_round(self):
+        got = self._plan(self._main(), 2, "by_round")
+        self.assertEqual(got[0][0], os.path.join(self.SD, "round0_ALFA-L1"))
+        self.assertEqual(got[0][1], "pos0")
+        # PFS log keeps a flat, unique name so logs never collide.
+        self.assertEqual(got[1][2], "round0_ALFA-L1_pos1")
+
+    def test_by_position_nests_rounds_under_position(self):
+        got = self._plan(self._main(), 2, "by_position")
+        self.assertEqual(got[0][0], os.path.join(self.SD, "pos0"))
+        self.assertEqual(got[0][1], "round0_ALFA-L1")
+
+    def test_dark_and_monitor_go_to_supporting_data(self):
+        dark = self._plan(self._main(role="dark"), 1)
+        self.assertEqual(dark[0][0], self.SUP)
+        mon = self._plan(self._main(role="monitor"), 1)
+        self.assertEqual(mon[0][0], self.SUP)
+
+    def test_dark_name_is_disambiguated_from_main(self):
+        # Default template omits {role}; the main and dark acquire of one round
+        # share round+target, so a dark movie's dataset/PFS/FOV name must be
+        # role-prefixed or its PFS log would overwrite the main movie's.
+        main = self._plan(self._main(), 1)[0]
+        dark = self._plan(self._main(role="dark"), 1)[0]
+        self.assertEqual(main[1], "round0_ALFA-L1")
+        self.assertEqual(dark[1], "dark_round0_ALFA-L1")
+        # The PFS basename (third element / FOV id) differs too.
+        self.assertNotEqual(main[2], dark[2])
+
+    def test_role_in_template_is_not_double_prefixed(self):
+        # When the template already places {role}, no extra role_ prefix.
+        got = self._plan(
+            self._main(role="dark"), 1, "flat", "{role}_round{round}_{name}"
+        )
+        self.assertEqual(got[0][1], "dark_round0_ALFA-L1")
+
+    def test_legacy_entry_without_fields_falls_back_to_message(self):
+        legacy = {"$type": "acquire", "message": "round_img-3-foo"}
+        self.assertEqual(
+            self._plan(legacy, 1),
+            [(self.SD, "round_img-3-foo", "round_img-3-foo")],
+        )
+
+    def test_template_placeholders_and_no_double_pos(self):
+        name = pim.format_acquisition_name(
+            self._main(), "{role}_round{round}_{name}"
+        )
+        self.assertEqual(name, "acquisition_round0_ALFA-L1")
+        # A {pos} in the template is used as-is, not doubled by a _posN suffix.
+        got = self._plan(self._main(), 2, "flat", "r{round}_{name}_p{pos}")
+        self.assertEqual(got[0][1], "r0_ALFA-L1_p0")
 
 
 if __name__ == "__main__":

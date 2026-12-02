@@ -116,6 +116,43 @@ class TestValidate(unittest.TestCase):
         with self.assertRaises(SetupValidationError):
             validate_setup_config(raw)
 
+    def test_accepts_distribution_valve_pump_positions(self):
+        # A pump whose head carries an N-port distribution valve (not a Y
+        # valve) addresses its valve by integer position, and may aspirate
+        # without switching its valve (input_pos null). The structured fields
+        # must accept ints + None, not only the Y-valve 'in'/'out' strings.
+        raw = configs.load_setup_file("Mercury")
+        raw["fluid"]["pumps"]["pump_a"].update(
+            valve_type="8-5", input_pos=None, output_pos=4
+        )
+        raw["fluid"]["flush_pos"] = {"inject": 4, "flush": 3}
+        model = validate_setup_config(raw)  # must not raise
+        dumped = model.model_dump(by_alias=True)
+        pump_a = dumped["fluid"]["pumps"]["pump_a"]
+        self.assertEqual(pump_a["output_pos"], 4)
+        self.assertIsNone(pump_a["input_pos"])
+        self.assertEqual(
+            dumped["fluid"]["flush_pos"], {"inject": 4, "flush": 3}
+        )
+
+    def test_input_pos_is_optional(self):
+        # input_pos may be omitted entirely (defaults to None): the structured
+        # form drops None values, so a null input_pos reaches validation as a
+        # MISSING key. It must not be rejected as a required field.
+        raw = configs.load_setup_file("Mercury")
+        del raw["fluid"]["pumps"]["pump_a"]["input_pos"]
+        model = validate_setup_config(raw)  # must not raise
+        pump_a = model.model_dump(by_alias=True)["fluid"]["pumps"]["pump_a"]
+        self.assertIsNone(pump_a["input_pos"])
+
+    def test_string_valve_positions_are_not_coerced_to_int(self):
+        # The Y-valve 'in'/'out' names must survive validation as strings.
+        raw = configs.load_setup_file("Mercury")
+        model = validate_setup_config(raw)
+        pump_a = model.model_dump(by_alias=True)["fluid"]["pumps"]["pump_a"]
+        self.assertEqual(pump_a["input_pos"], "in")
+        self.assertEqual(pump_a["output_pos"], "out")
+
     def test_unknown_blocks_are_allowed(self):
         raw = configs.load_setup_file("Emulator")
         raw["some_future_block"] = {"foo": 1}
