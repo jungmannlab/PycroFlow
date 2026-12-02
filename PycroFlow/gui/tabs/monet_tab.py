@@ -18,6 +18,8 @@ binding (e.g. PyQt5) — constructing the latter would emit "Must construct a
 QApplication before a QWidget" and crash the process.
 """
 
+from loguru import logger
+
 from PyQt6.QtWidgets import (
     QWidget,
     QVBoxLayout,
@@ -104,10 +106,13 @@ class MonetTab(QWidget):
         here and its controls greyed out. The real status is restored by the
         coordinator on unlock.
         """
-        if locked:
-            # Free the lasers monet holds so the run can open them. (Best
-            # effort — disconnecting from the tab before Start is the reliable
-            # path, since this fires as the run is already starting.)
+        if locked and self._monet_connected:
+            # Free the lasers monet holds so the run can open them. Only when
+            # monet is actually connected — otherwise shutdown() would do a
+            # needless calibration-worker join (which, if a calibration were
+            # running, blocks this GUI-thread call). (Best effort anyway:
+            # disconnecting from the tab before Start is the reliable path,
+            # since this fires as the run is already starting.)
             self.disconnect_monet()
         self._embed_container.setEnabled(not locked)
         self._disconnect_btn.setEnabled(not locked and self._monet_connected)
@@ -170,8 +175,12 @@ class MonetTab(QWidget):
         if connected is not None and hasattr(connected, "connect"):
             try:
                 connected.connect(self._on_monet_connected)
-            except Exception:
-                pass
+            except Exception as exc:
+                # Without this wiring the Disconnect button never enables; log
+                # it so a dead button is diagnosable rather than silent.
+                logger.debug(
+                    "could not wire monet 'connected' signal: {!r}".format(exc)
+                )
 
     @staticmethod
     def _make_monet_window(setup_name=None):

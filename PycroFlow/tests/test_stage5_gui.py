@@ -1471,6 +1471,15 @@ class TestMonetTab(unittest.TestCase):
         self.assertFalse(tab._embed_container.isEnabled())
         self.assertFalse(tab._disconnect_btn.isEnabled())
 
+    def test_run_lock_skips_release_when_monet_not_connected(self):
+        # When monet was never connected, a run start must NOT call shutdown()
+        # (its calibration-worker join could block the GUI for nothing).
+        tab = self._embed_fake_monet_widget()
+        win = tab._monet_window
+        tab.set_run_lock(True)  # monet never connected
+        self.assertEqual(win.shutdown_calls, 0)
+        self.assertFalse(tab._embed_container.isEnabled())
+
 
 @unittest.skipUnless(_HAVE_PYQT6, "PyQt6 not installed")
 class TestConnectionFlow(unittest.TestCase):
