@@ -590,7 +590,8 @@ class SystemService:
         # liquid in the clean dialog (so a plain tubing rinse is possible with
         # no dedicated cleaning rounds configured).
         wash_id = (getattr(fs, "special_names", {}) or {}).get("flushbuffer_a")
-        wired = getattr(fs, "reservoir_a", {}) or {}
+        # reservoir_a is a ReservoirDict (no __contains__); test against keys().
+        wired = set((getattr(fs, "reservoir_a", {}) or {}).keys())
         wash_buffer = None
         if (
             wash_id is not None

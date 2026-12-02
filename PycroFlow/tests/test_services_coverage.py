@@ -257,13 +257,21 @@ class SystemServiceTest(unittest.TestCase):
         # The setup's flush/wash buffer (flushbuffer_a) is offered as an
         # always-available rinse liquid when it is wired and not already a
         # cleaning tank — so a plain rinse is possible with no cleaning rounds.
+        # reservoir_a is a real ReservoirDict (as on a connected rig): it has
+        # no __contains__, so cleaning_plan must test membership via keys().
+        from PycroFlow.hamilton_components import Reservoir, ReservoirDict
+
+        res = ReservoirDict()
+        res.add(Reservoir(1, {}))
+        res.add(Reservoir(8, {}))
+
         class _FakeFluid:
             cleaning_config = {}
             cleaning_reservoirs = []
             special_names = {"flushbuffer_a": 8}
             _reservoir_names = {8: "PBS"}
             reservoir_totals = {}
-            reservoir_a = {1: None, 8: None}
+            reservoir_a = res
 
             def _resolve_cleaning_reservoir_ids(self, rounds):
                 return [r for r in rounds if isinstance(r, int)]
