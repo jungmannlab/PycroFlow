@@ -1730,6 +1730,45 @@ class TestSchemaForm(unittest.TestCase):
         form = SchemaForm(FluidParameters, {})
         self.assertEqual(form.to_dict()["mode"], "tubing_ignore")
 
+    def test_dropdowns_ignore_wheel_scroll(self):
+        # Scrolling the form must not change a dropdown's value: the combo
+        # ignores wheel events (so the value only changes by click-and-pick)
+        # and the choice editors use that no-scroll combo.
+        from PyQt6.QtCore import QPoint, QPointF, Qt
+        from PyQt6.QtGui import QWheelEvent
+        from PycroFlow.gui.widgets.schema_form import (
+            SchemaForm,
+            _ChoiceEditor,
+            _NoScrollComboBox,
+        )
+        from PycroFlow.schemas.experiment_design import FluidParameters
+
+        combo = _NoScrollComboBox()
+        combo.addItems(["a", "b", "c"])
+        combo.setCurrentIndex(1)
+        event = QWheelEvent(
+            QPointF(0, 0),
+            QPointF(0, 0),
+            QPoint(0, 0),
+            QPoint(0, -120),  # one notch "down" — would advance a stock combo
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        combo.wheelEvent(event)
+        self.assertEqual(combo.currentIndex(), 1)  # value unchanged
+        self.assertFalse(event.isAccepted())  # propagates to the scroll area
+
+        # The schema form's choice dropdowns ARE this no-scroll combo (mode has
+        # a fixed choice list).
+        form = SchemaForm(FluidParameters, {})
+        editors = form.findChildren(_ChoiceEditor)
+        self.assertTrue(editors)
+        self.assertTrue(
+            any(isinstance(e._combo, _NoScrollComboBox) for e in editors)
+        )
+
     def test_form_labels_are_left_aligned(self):
         from PyQt6.QtCore import Qt
         from PyQt6.QtWidgets import QFormLayout

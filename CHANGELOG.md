@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Scrolling the Experiment Design / Setup form no longer changes dropdown
+  values.** The schema-driven form's dropdowns ignore mouse-wheel scrolling
+  over the (closed) control, so scrolling through a long form passes the wheel
+  to the scroll area instead of silently changing whichever dropdown is under
+  the cursor. Values now change only by clicking the box and picking an entry;
+  the open dropdown list still scrolls normally.
+
 ### Added
 
 - **Imaging results are restructured for findability, and the layout is
