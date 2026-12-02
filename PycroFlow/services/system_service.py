@@ -457,9 +457,12 @@ class SystemService:
 
     # --- Fluid ---------------------------------------------------------
 
-    def fill_tubings(self) -> None:
+    def fill_tubings(self, progress=None) -> None:
         self._require("fluid_system")
-        self.fluid_system.fill_tubings()
+        kwargs = {}
+        if progress is not None:
+            kwargs["progress"] = progress
+        self.fluid_system.fill_tubings(**kwargs)
 
     def clean_tubings(
         self,

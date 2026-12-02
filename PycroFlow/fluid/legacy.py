@@ -2411,6 +2411,7 @@ class LegacyArchitecture(AbstractSystem):
         velocity=None,
         include_flushwaste=False,
         delay=0,
+        progress=None,
     ):
         """Fill the tubings with the liquids of their reservoirs.
 
@@ -2436,6 +2437,8 @@ class LegacyArchitecture(AbstractSystem):
             The total volume moved.
         """
         total_vol = 0
+        report = progress if callable(progress) else (lambda *_: None)
+        report("Starting tubing fill…")
         clean_liquids = ["rbs", "ipa", "h2o", "empty"]
         clid = [
             self.special_names[cl]
@@ -2457,6 +2460,7 @@ class LegacyArchitecture(AbstractSystem):
             # take care of the flushbuffer last
             if res_id in res_exceptions:
                 continue
+            report("Filling from {}…".format(self._res_label(res_id)))
             # vol = self.tubing_config.get_reservoir_to_pump(res_id, 'a')
             vol = self.tubing_config.get_reservoir_to_closest_valve(res_id)
             vol += extra_vol
@@ -2499,6 +2503,7 @@ class LegacyArchitecture(AbstractSystem):
             post_fill_flushbuffer = False
 
         if post_fill_flushbuffer:
+            report("Filling central tubing with flush buffer…")
             # now, flush everything with the flushbuffer
             vol = self.tubing_config.get_reservoir_to_pump(
                 "flushbuffer_a", "a"
@@ -2519,6 +2524,7 @@ class LegacyArchitecture(AbstractSystem):
                 dispense_flushvalve=self._sample_side_flushvalve(),
                 delay=delay,
             )
+        report("Fill complete")
         return total_vol
 
     def fill_tubings_reverse(

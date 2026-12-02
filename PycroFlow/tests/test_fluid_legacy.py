@@ -210,6 +210,13 @@ class LegacyArchitectureTest(unittest.TestCase):
         total = self.la.fill_tubings(extra_vol=10)
         self.assertGreater(total, 0)
 
+    def test_fill_tubings_reports_progress(self):
+        steps = []
+        self.la.fill_tubings(extra_vol=10, progress=steps.append)
+        self.assertTrue(any("Starting" in s for s in steps))
+        self.assertTrue(any("Filling from" in s for s in steps))
+        self.assertIn("Fill complete", steps)
+
     def test_flush(self):
         before = len(self.fake.command_log)
         self.la._flush(flushfactor=1)

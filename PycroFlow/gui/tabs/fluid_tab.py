@@ -46,16 +46,17 @@ _STOP_STYLE = (
 
 
 class FluidTab(QWidget):
-    #: Per-step clean-procedure messages, emitted from the background clean
-    #: worker and delivered (queued) to the GUI thread for the status bar.
-    _clean_step = pyqtSignal(str)
+    #: Per-step messages for a long fluid op (clean / fill), emitted from the
+    #: background worker and delivered (queued) to the GUI thread for the
+    #: status bar. Carries the full, op-prefixed message.
+    _op_step = pyqtSignal(str)
 
     def __init__(self, system_service, on_connect=None, parent=None):
         super().__init__(parent)
         self._svc = system_service
         self._on_connect = on_connect
         self._busy = False
-        self._clean_step.connect(self._on_clean_step)
+        self._op_step.connect(self._on_op_step)
         # Manual schematic toggles are blocked while the orchestrator runs.
         self._run_locked = False
         self._build_ui()
@@ -538,7 +539,23 @@ class FluidTab(QWidget):
     # --- handlers -----------------------------------------------------
 
     def _on_fill(self):
-        self._run(self._svc.fill_tubings, "Fill tubings")
+        # Preamble: explain what filling does before it moves liquid.
+        reply = QMessageBox.question(
+            self,
+            "Fill tubings",
+            "Prime every reservoir's tubing so no air or old liquid is left "
+            "between reservoir and sample: a little of each reservoir's liquid "
+            "is drawn up to its valve, then the central tubing is filled with "
+            "the flush buffer.\n\nStart filling now?",
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self._run(
+            lambda: self._svc.fill_tubings(
+                progress=self._op_progress("Fill tubings")
+            ),
+            "Fill tubings",
+        )
 
     def _on_clean(self):
         # The design's cleaning section may waive the needles-connected
@@ -567,7 +584,7 @@ class FluidTab(QWidget):
                     return
             self._run(
                 lambda: self._svc.clean_tubings(
-                    progress=self._clean_step.emit
+                    progress=self._op_progress("Clean tubings")
                 ),
                 "Clean tubings",
             )
@@ -580,7 +597,7 @@ class FluidTab(QWidget):
         sel = dlg.selections()
         self._run(
             lambda: self._svc.clean_tubings(
-                progress=self._clean_step.emit, **sel
+                progress=self._op_progress("Clean tubings"), **sel
             ),
             "Clean tubings",
         )
@@ -768,17 +785,17 @@ class FluidTab(QWidget):
         run_in_background(
             self,
             call,
-            on_done=lambda _: self._on_op_done(),
+            on_done=lambda _: self._on_op_done(what),
             on_error=lambda exc: self._on_op_error(exc, what),
         )
 
-    def _on_op_done(self):
+    def _on_op_done(self, what=None):
         self._set_busy(False)
-        # A finished clean leaves its last step in the status bar; replace it
+        # A finished long op leaves its last step in the status bar; replace it
         # with a brief, self-clearing "done".
         sb = self._status_bar()
-        if sb is not None and sb.currentMessage().startswith("Clean tubings"):
-            sb.showMessage("Clean tubings: done", 5000)
+        if what and sb is not None and sb.currentMessage().startswith(what):
+            sb.showMessage("{}: done".format(what), 5000)
         # Reflect the op's effect on the schematic at once (before the next
         # poll tick), so a toggle looks instantaneous.
         self._refresh_schematic_state()
@@ -786,7 +803,7 @@ class FluidTab(QWidget):
     def _on_op_error(self, exc, what):
         self._set_busy(False)
         sb = self._status_bar()
-        if sb is not None and sb.currentMessage().startswith("Clean tubings"):
+        if sb is not None and sb.currentMessage().startswith(what):
             sb.clearMessage()
         QMessageBox.critical(
             self, "{} failed".format(what), "{!r}".format(exc)
@@ -797,11 +814,19 @@ class FluidTab(QWidget):
         getter = getattr(self.window(), "statusBar", None)
         return getter() if callable(getter) else None
 
-    def _on_clean_step(self, msg):
-        """Show a clean-procedure step in the status bar (GUI thread)."""
+    def _op_progress(self, what):
+        """A progress callback that pushes '<what>: <step>' to the status bar.
+
+        Thread-safe: the worker calls it, which emits the queued ``_op_step``
+        signal delivered to the GUI thread.
+        """
+        return lambda step: self._op_step.emit("{}: {}".format(what, step))
+
+    def _on_op_step(self, msg):
+        """Show a long-op step in the status bar (GUI thread)."""
         sb = self._status_bar()
         if sb is not None:
-            sb.showMessage("Clean tubings: {}".format(msg))
+            sb.showMessage(msg)
 
     def _set_busy(self, busy):
         self._busy = busy
