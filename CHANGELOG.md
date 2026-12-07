@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Doctor tab shows where setups, the `.env`, and the config home live.** A
+  new "Locations" group reports the resolved on-disk paths: the writable
+  per-user setups directory (where to drop a `<name>.yaml` — real rigs are not
+  shipped), the read-only built-in setups directory (emulated setups +
+  `Template` only), the `.env` holding connectivity secrets (registry
+  URL/token, monet, spill port), and the config home (`PYCROFLOW_HOME` or its
+  resolved per-user fallback). This answers "where do my setups go and why did
+  a shipped one disappear after an update?" without guessing.
+  `configs.builtin_setups_dir()` exposes the shipped dir for the check.
+
 ### Fixed
 
 - **GUI no longer freezes when a design is loaded/dropped on a real rig.**

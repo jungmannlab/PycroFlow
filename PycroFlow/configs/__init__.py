@@ -73,6 +73,16 @@ def user_setups_dir():
     return base / "setups"
 
 
+def builtin_setups_dir():
+    """Return the shipped (read-only) setups directory inside the package.
+
+    Only the emulated setups and ``Template.yaml`` ship here; real microscope
+    rigs are user-local (:func:`user_setups_dir`). Exposed so the diagnostics
+    can show operators where the built-ins live.
+    """
+    return _SETUP_DIR
+
+
 def _setup_file(name):
     """Resolve a setup *name* to its YAML path.
 
