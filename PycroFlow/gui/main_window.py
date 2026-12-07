@@ -457,25 +457,15 @@ class PycroFlowMainWindow(QMainWindow):
                 self._refresh_status()
             else:
                 self._connect_system("fluid", warn_missing=False)
-            # Imaging binds the design's use_positions / folder layout at
-            # connect. A REAL imaging connect attaches to Micro-Manager on the
-            # GUI thread (required for ZMQ safety), which freezes the UI for a
-            # long time on a mere design load/drop whenever MM isn't up — so for
-            # a real rig only REFRESH it when it is already connected (nothing to
-            # refresh otherwise: save_dir / base_name are resolved from the LIVE
-            # design at run start, and an explicit Connect / Translate / run
-            # brings imaging up when the operator actually wants it). An
-            # emulated imaging system is in-process and instant, so there it is
-            # safe to bring up on a design load (keeps the one-click emulated
-            # flow intact).
-            imaging_safe_to_connect = (
-                self._is_connected("imaging")
-                or self._system_service.is_emulated()
-            )
-            if imaging_safe_to_connect:
+            # Imaging + illumination don't need the design to connect, so bring
+            # each up only if it isn't already connected (connecting runs off
+            # the GUI thread now, so a design load/drop never blocks even when
+            # Micro-Manager isn't up). An already-connected imaging system is
+            # left alone to avoid churning the MM/ZMQ connection; use_positions
+            # / folder changes are picked up by an explicit reconnect, and
+            # save_dir / base_name resolve from the live design at run start.
+            if not self._is_connected("imaging"):
                 self._connect_system("imaging", warn_missing=False)
-            # Illumination does not depend on the design — connect it only if
-            # it isn't up yet (runs off the GUI thread, so it never blocks).
             if not self._is_connected("illumination"):
                 self._connect_system("illumination", warn_missing=False)
 
@@ -811,18 +801,18 @@ class PycroFlowMainWindow(QMainWindow):
                 "Could not connect the {} system:\n\n{!r}".format(key, exc),
             )
 
-        # Imaging touches the Micro-Manager Core (pycromanager/ZMQ): keep it
-        # on the GUI thread. Fluid (serial) and illumination run in the
-        # background so the UI stays responsive.
-        if key == "imaging":
-            try:
-                call()
-            except Exception as exc:
-                err(exc)
-            else:
-                done(None)
-        else:
-            run_in_background(self, call, on_done=done, on_error=err)
+        # Every subsystem connect runs off the GUI thread so the UI never
+        # freezes while connecting — including imaging. A real imaging connect
+        # attaches to Micro-Manager and runs a test acquisition, which blocks
+        # for a long time when MM isn't up; doing that on the GUI thread froze
+        # the whole app on a mere design load (autoconnect). The shared MM Core
+        # is created once on the GUI thread at startup (``mm_core`` /
+        # ``share_with_monet``) and pycromanager keeps a per-thread ZMQ bridge,
+        # so building the ImagingSystem on a worker thread is safe — the Studio
+        # handle + the test-acquisition probe just run there, and later use from
+        # the orchestrator's imaging thread opens its own bridge as it already
+        # does.
+        run_in_background(self, call, on_done=done, on_error=err)
 
     def _connect_call(self, key, warn_missing):
         svc = self._system_service
