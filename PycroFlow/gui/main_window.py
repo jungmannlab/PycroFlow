@@ -457,10 +457,25 @@ class PycroFlowMainWindow(QMainWindow):
                 self._refresh_status()
             else:
                 self._connect_system("fluid", warn_missing=False)
-            # Imaging config (save_dir / base_name / positions) comes from the
-            # design, so (re)connect it; illumination does not depend on the
-            # design — connect it only if it isn't up yet.
-            self._connect_system("imaging", warn_missing=False)
+            # Imaging binds the design's use_positions / folder layout at
+            # connect. A REAL imaging connect attaches to Micro-Manager on the
+            # GUI thread (required for ZMQ safety), which freezes the UI for a
+            # long time on a mere design load/drop whenever MM isn't up — so for
+            # a real rig only REFRESH it when it is already connected (nothing to
+            # refresh otherwise: save_dir / base_name are resolved from the LIVE
+            # design at run start, and an explicit Connect / Translate / run
+            # brings imaging up when the operator actually wants it). An
+            # emulated imaging system is in-process and instant, so there it is
+            # safe to bring up on a design load (keeps the one-click emulated
+            # flow intact).
+            imaging_safe_to_connect = (
+                self._is_connected("imaging")
+                or self._system_service.is_emulated()
+            )
+            if imaging_safe_to_connect:
+                self._connect_system("imaging", warn_missing=False)
+            # Illumination does not depend on the design — connect it only if
+            # it isn't up yet (runs off the GUI thread, so it never blocks).
             if not self._is_connected("illumination"):
                 self._connect_system("illumination", warn_missing=False)
 

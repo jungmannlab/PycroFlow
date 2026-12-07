@@ -1544,6 +1544,51 @@ class TestConnectionFlow(unittest.TestCase):
         self.assertEqual(w.imaging_tab.status_label.text(), "connected")
         self.assertIsNotNone(w._experiment_service._fluid_system)
 
+    def _design_change_requests(self, w):
+        """Return the set of subsystems `_on_design_changed` asks to connect."""
+        from unittest.mock import patch
+
+        with patch.object(w, "_connect_system") as connect:
+            w._on_design_changed()
+        return {c.args[0] for c in connect.call_args_list}
+
+    def _make_real_rig(self, w):
+        """Flip the loaded Emulator setup's `emulated` flag off (real rig)."""
+        w._system_service._setup = dict(w._system_service._setup)
+        w._system_service._setup["emulated"] = False
+        # Guard: the handler keys off is_emulated(), so prove the flip took.
+        self.assertFalse(w._system_service.is_emulated())
+
+    def test_design_load_does_not_connect_real_imaging(self):
+        # Regression: on a REAL (non-emulated) rig with imaging NOT yet
+        # connected, loading/dropping a design must NOT connect imaging — that
+        # attaches to Micro-Manager on the GUI thread and froze the UI for a
+        # long time whenever MM wasn't up. Fluid and illumination still
+        # autoconnect (off the GUI thread); imaging waits for an explicit
+        # Connect / Translate / run.
+        w = self._win()
+        self._make_real_rig(w)
+        requested = self._design_change_requests(w)
+        self.assertNotIn("imaging", requested)
+        self.assertIn("fluid", requested)
+        self.assertIn("illumination", requested)
+
+    def test_design_load_refreshes_already_connected_real_imaging(self):
+        # On a real rig where imaging IS already connected, a design load must
+        # still refresh it (use_positions / folder layout bind at connect) — the
+        # GUI-thread connect is safe here because MM is already up.
+        w = self._win()
+        self._make_real_rig(w)
+        w._system_service.imaging_system = object()  # already connected
+        self.assertIn("imaging", self._design_change_requests(w))
+
+    def test_design_load_connects_emulated_imaging(self):
+        # On an emulated setup the imaging connect is in-process and instant, so
+        # a design load brings it up (keeps the one-click emulated flow intact).
+        w = self._win()  # default Emulator setup is emulated
+        self.assertTrue(w._system_service.is_emulated())
+        self.assertIn("imaging", self._design_change_requests(w))
+
     def test_status_bar_confirms_connections(self):
         import PycroFlow
 
