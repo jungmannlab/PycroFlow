@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.9] - 2026-12-07
+
 ### Added
 
 - **Doctor tab shows where setups, the `.env`, and the config home live.** A
