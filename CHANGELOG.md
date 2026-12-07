@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Imaging now autoconnects again on a design load, without freezing.** The
+  0.3.9 freeze fix over-corrected: it stopped imaging from connecting at all on
+  a real rig when a design was loaded (fluid + illumination connected, imaging
+  did not). Imaging connect now runs **off the GUI thread** like the other
+  subsystems — so a design load (and the Translate / setup-change autoconnect)
+  brings imaging up without ever blocking the UI, even when Micro-Manager isn't
+  up. The shared MM Core is still created on the GUI thread at startup and
+  pycromanager keeps a per-thread ZMQ bridge, so building the imaging system on
+  a worker thread is safe. An already-connected imaging system is left untouched
+  on a design edit (no MM/ZMQ churn).
+
 ## [0.3.9] - 2026-12-07
 
 ### Added
