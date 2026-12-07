@@ -3990,3 +3990,134 @@ class TestDoctorTab(unittest.TestCase):
 
         tab = DoctorTab(self._Sys(None), None)
         tab.refresh()  # must not raise or trigger I/O
+
+
+class _FakeImagingSvc:
+    """Minimal SystemService surface for the Imaging tab live readout."""
+
+    def __init__(self, state=None, connected=True):
+        self.imaging_system = object() if connected else None
+        self._state = state or {}
+        self.allow_hardware_calls = []
+        self.engaged = False
+        self.offset_set = None
+
+    def imaging_live_state(self, allow_hardware=True):
+        self.allow_hardware_calls.append(allow_hardware)
+        return self._state
+
+    def imaging_engage_pfs(self):
+        self.engaged = True
+
+    def imaging_set_pfs_offset(self, offset):
+        self.offset_set = offset
+
+
+@unittest.skipUnless(_HAVE_PYQT6, "PyQt6 not installed")
+class TestImagingTab(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        from PyQt6.QtWidgets import QApplication
+
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        from PycroFlow.gui.widgets import worker
+
+        worker.set_synchronous(True)
+
+    def tearDown(self):
+        from PycroFlow.gui.widgets import worker
+
+        worker.set_synchronous(False)
+
+    def _tab(self, **kw):
+        from PycroFlow.gui.tabs.imaging_tab import ImagingTab
+
+        return ImagingTab(**kw)
+
+    def test_apply_state_renders_focus_fields(self):
+        svc = _FakeImagingSvc()
+        tab = self._tab(system_service=svc)
+        tab._apply_state(
+            {
+                "pfs_status": "Locked in Focus",
+                "pfs_state": "On",
+                "pfs_offset": 12.0,
+                "zdrive": 100.5,
+                "xy": (1.0, 2.0),
+                "exposure": 100.0,
+                "acquiring": False,
+            }
+        )
+        self.assertIn("Locked in Focus", tab.pfs_label.text())
+        self.assertIn("12.00", tab.offset_label.text())
+        self.assertIn("100.50", tab.zdrive_label.text())
+        self.assertIn("1.0, 2.0", tab.xy_label.text())
+        self.assertIn("100.00", tab.exposure_label.text())
+        self.assertEqual(tab.acq_label.text(), "idle")
+
+    def test_run_start_baseline_and_delta_shown(self):
+        # The run-start snapshot + the live delta make drift from Live obvious.
+        svc = _FakeImagingSvc()
+        tab = self._tab(system_service=svc)
+        tab._apply_state(
+            {
+                "zdrive": 100.5,
+                "pfs_offset": 12.0,
+                "xy": (1.0, 2.0),
+                "acquiring": False,
+                "run_start": {
+                    "zdrive": 100.0,
+                    "pfs_offset": 11.5,
+                    "xy": (1.0, 2.0),
+                    "pfs_status": "Locked in Focus",
+                },
+            }
+        )
+        self.assertIn("start 100.00", tab.zdrive_label.text())
+        self.assertIn("Δ+0.50", tab.zdrive_label.text())
+        self.assertIn("start 11.50", tab.offset_label.text())
+        self.assertIn("z-drive 100.00", tab.runstart_label.text())
+
+    def test_acquiring_label_shows_frame_count(self):
+        svc = _FakeImagingSvc()
+        tab = self._tab(system_service=svc)
+        tab._apply_state(
+            {"acquiring": True, "curr_frame": 5, "curr_n_frames": 10}
+        )
+        self.assertIn("5/10", tab.acq_label.text())
+
+    def test_poll_reads_cached_during_a_run(self):
+        # While a run owns the Core, the tab must NOT read hardware directly.
+        svc = _FakeImagingSvc(state={"acquiring": True})
+        tab = self._tab(system_service=svc, run_active=lambda: True)
+        tab._poll()
+        self.assertEqual(svc.allow_hardware_calls[-1], False)
+
+    def test_poll_reads_hardware_when_idle(self):
+        svc = _FakeImagingSvc(state={"acquiring": False})
+        tab = self._tab(system_service=svc, run_active=lambda: False)
+        tab._poll()
+        self.assertEqual(svc.allow_hardware_calls[-1], True)
+
+    def test_manual_controls_disabled_when_disconnected(self):
+        tab = self._tab(system_service=_FakeImagingSvc(connected=False))
+        self.assertFalse(tab.engage_btn.isEnabled())
+        self.assertFalse(tab.set_offset_btn.isEnabled())
+
+    def test_manual_controls_disabled_during_run(self):
+        tab = self._tab(
+            system_service=_FakeImagingSvc(), run_active=lambda: True
+        )
+        self.assertFalse(tab.engage_btn.isEnabled())
+
+    def test_engage_and_set_offset_delegate_to_service(self):
+        svc = _FakeImagingSvc()
+        tab = self._tab(system_service=svc)
+        tab._on_engage_clicked()
+        self.assertTrue(svc.engaged)
+        tab.offset_spin.setValue(42.0)
+        tab._on_set_offset_clicked()
+        self.assertEqual(svc.offset_set, 42.0)

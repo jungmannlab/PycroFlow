@@ -352,6 +352,17 @@ class ImagingSystem(AbstractSystem):
         self.acquiring = False
         self.curr_position = 0
         self.n_positions = 0
+        # Latest focus/stage readings, refreshed from the acquisition's own
+        # per-frame PFS log so the GUI can show live focus info DURING a run
+        # without issuing its own (contending) Core reads. When idle the GUI
+        # calls live_state() to read the Core directly instead.
+        self.last_pfs_state = None
+        self.last_pfs_status = None
+        self.last_pfs_offset = None
+        self.last_zdrive = None
+        # Focus/stage snapshot taken at RUN START (prepare_savedir), so the GUI
+        # can contrast "where the run began" with "now".
+        self.run_start_state = None
         # position_count() cache — one MM query per run (reset when a
         # protocol is assigned), so per-step consumers (timing log, ETA)
         # never repeat the ZMQ round-trip.
@@ -379,7 +390,7 @@ class ImagingSystem(AbstractSystem):
             {
                 "datetime": [datetime.now()],
                 "frame": [0],
-                # 'pfs': [self.core.get_position(self.pfs_pars['tag_pfs'])],
+                "pfs": [self._read_pfs_offset()],
                 "zdrive": [
                     self.core.get_position(self.pfs_pars["tag_zdrive"])
                 ],
@@ -422,6 +433,152 @@ class ImagingSystem(AbstractSystem):
 
         logger.debug("Imaging system is set up and ready.")
 
+    # -- focus / stage live state ------------------------------------------
+    @staticmethod
+    def _safe(fn):
+        """Call ``fn`` returning its value, or None if the Core read raises."""
+        try:
+            return fn()
+        except Exception:  # noqa: BLE001 - live reads must never raise
+            return None
+
+    def _read_pfs_offset(self):
+        """Current PFS offset (``tag_pfs``), or None if untagged/unreadable."""
+        tag = self.pfs_pars.get("tag_pfs")
+        if not tag:
+            return None
+        return self._safe(lambda: self.core.get_position(tag))
+
+    def _read_pfs_state(self):
+        return self._safe(
+            lambda: self.core.get_property(
+                self.pfs_pars["tag_status"], self.pfs_pars["prop_state"]
+            )
+        )
+
+    def _read_pfs_status(self):
+        return self._safe(
+            lambda: self.core.get_property(
+                self.pfs_pars["tag_status"], self.pfs_pars["prop_status"]
+            )
+        )
+
+    def _read_xy(self):
+        """Current XY stage position as ``(x, y)``, or None."""
+        for getx, gety in (
+            ("get_x_position", "get_y_position"),
+            ("getXPosition", "getYPosition"),
+        ):
+            fx = getattr(self.core, getx, None)
+            fy = getattr(self.core, gety, None)
+            if callable(fx) and callable(fy):
+                xy = self._safe(lambda: (fx(), fy()))
+                if xy is not None:
+                    return xy
+        return None
+
+    def _focus_snapshot(self):
+        """Read the focus/stage fields from the Core (no acq metadata)."""
+        zdrive = self._safe(
+            lambda: self.core.get_position(self.pfs_pars["tag_zdrive"])
+        )
+        return {
+            "pfs_state": self._read_pfs_state(),
+            "pfs_status": self._read_pfs_status(),
+            "pfs_offset": self._read_pfs_offset(),
+            "zdrive": zdrive,
+            "xy": self._read_xy(),
+            "exposure": self._safe(self.core.get_exposure),
+        }
+
+    def live_state(self):
+        """Snapshot of focus / stage / acquisition state for the GUI.
+
+        Reads the MM Core directly, so the caller MUST NOT invoke this while a
+        run owns the Core (the GUI polls it only when idle; during a run it
+        reads the cached ``last_*`` values the acquisition refreshes instead).
+        Never raises — any unreadable field comes back as ``None``.
+
+        Returns
+        -------
+        dict
+            ``pfs_state`` / ``pfs_status`` / ``pfs_offset`` / ``zdrive`` /
+            ``xy`` / ``exposure`` plus ``acquiring`` / ``curr_frame`` /
+            ``curr_n_frames`` and ``run_start`` (the run-start snapshot).
+        """
+        snap = self._focus_snapshot()
+        snap.update(
+            {
+                "acquiring": self.acquiring,
+                "curr_frame": self.curr_frame,
+                "curr_n_frames": self.curr_n_frames,
+                "run_start": self.run_start_state,
+            }
+        )
+        return snap
+
+    def cached_state(self):
+        """Latest focus readings captured during acquisition (no Core reads).
+
+        What the GUI shows DURING a run (when it must not touch the Core): the
+        values the per-frame PFS logger last recorded, plus the run-start
+        snapshot so the operator can see drift from where the run began.
+        """
+        return {
+            "pfs_state": self.last_pfs_state,
+            "pfs_status": self.last_pfs_status,
+            "pfs_offset": self.last_pfs_offset,
+            "zdrive": self.last_zdrive,
+            "xy": None,
+            "exposure": None,
+            "acquiring": self.acquiring,
+            "curr_frame": self.curr_frame,
+            "curr_n_frames": self.curr_n_frames,
+            "run_start": self.run_start_state,
+        }
+
+    def set_pfs_offset(self, offset):
+        """Set the PFS offset (``tag_pfs``). Idle-only; best-effort.
+
+        Returns the newly-read offset, or raises if there is no PFS offset tag
+        or the write fails (the GUI surfaces the error).
+        """
+        tag = self.pfs_pars.get("tag_pfs")
+        if not tag:
+            raise RuntimeError("this setup has no PFS offset tag (tag_pfs)")
+        self.core.set_position(tag, float(offset))
+        return self._read_pfs_offset()
+
+    def engage_pfs(self, timeout_s=5.0, poll_s=0.2):
+        """Turn PFS on and wait (up to ``timeout_s``) until it reports healthy.
+
+        Best-effort: logs and returns ``False`` on timeout / error rather than
+        raising, so an acquisition is never blocked by a flaky PFS. Returns
+        ``True`` once the status is healthy (or there is nothing to engage).
+        """
+        pars = self.pfs_pars
+        if not pars.get("tag_status"):
+            return True
+        try:
+            self.core.set_property(
+                pars["tag_status"], pars["prop_state"], "On"
+            )
+        except Exception as exc:  # noqa: BLE001 - never fail the acquisition
+            logger.warning("could not engage PFS: {!r}".format(exc))
+            return False
+        deadline = time.time() + max(0.0, timeout_s)
+        status = self._read_pfs_status()
+        while time.time() < deadline:
+            status = self._read_pfs_status()
+            if status is not None and not _pfs_is_unhealthy(status):
+                return True
+            time.sleep(poll_s)
+        logger.warning(
+            "PFS did not report a healthy status within {:.1f}s (last: {!r}); "
+            "continuing the acquisition anyway.".format(timeout_s, status)
+        )
+        return False
+
     def prepare_savedir(self, save_dir=None, base_name=None):
         """Resolve + create this run's acquisition folder; return its path.
 
@@ -461,6 +618,24 @@ class ImagingSystem(AbstractSystem):
         self._supporting_dir = os.path.join(sdir, SUPPORTING_DIRNAME)
         os.makedirs(self._supporting_dir, exist_ok=True)
         self._savedir_ready = True
+        # Snapshot focus/stage at RUN START (before the first acquisition
+        # engages PFS) so the GUI can show what the system was in when the run
+        # began vs. now — making any drift from the Live-view focus obvious.
+        # Best-effort: a snapshot read must never block run-folder creation.
+        try:
+            self.run_start_state = self._focus_snapshot()
+            zs = self.run_start_state
+            logger.info(
+                "imaging run start focus: z-drive={} PFS-offset={} xy={} "
+                "PFS={!r}".format(
+                    zs.get("zdrive"),
+                    zs.get("pfs_offset"),
+                    zs.get("xy"),
+                    zs.get("pfs_status"),
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - snapshot is best-effort
+            logger.debug("run-start focus snapshot skipped ({!r})".format(exc))
         logger.info("imaging run data -> {}".format(sdir))
         return sdir
 
@@ -565,11 +740,8 @@ class ImagingSystem(AbstractSystem):
                 pos = pos_list.get_position(i)
                 logger.debug("moving to position {:d}".format(i))
                 pos.go_to_position(pos, self.core)
-                self.core.set_property(
-                    self.pfs_pars["tag_status"],
-                    self.pfs_pars["prop_state"],
-                    "On",
-                )
+                # record_movie engages + settles PFS after the move, so no
+                # separate set_property("On") is needed here any more.
                 directory, name, pfs_name = targets[i]
                 self.record_movie(
                     directory, name, pfs_name, acquisition_config
@@ -809,6 +981,13 @@ class ImagingSystem(AbstractSystem):
         self.is_out_of_focus = False
 
         self.core.set_exposure(t_exp)
+        # Engage + settle PFS before EVERY acquisition (not just the
+        # multi-position path): the MM acquisition engine can interrupt
+        # continuous focus, and a single-FOV run previously never re-engaged
+        # it, so the movie could record out of focus even though Live looked
+        # fine. Best-effort + configurable (imaging.engage_pfs: false to skip).
+        if self.config.get("engage_pfs", True):
+            self.engage_pfs()
         self.studio.get_application().refresh_gui()
         if self.protocol["parameters"].get("show_progress"):
             self.probar = ProgressBar("Acquisition", n_frames)
@@ -964,16 +1143,22 @@ class ImagingSystem(AbstractSystem):
                 pfs_status = self.core.get_property(
                     self.pfs_pars["tag_status"], self.pfs_pars["prop_status"]
                 )
+                pfs_offset = self._read_pfs_offset()
+                zdrive = self.core.get_position(self.pfs_pars["tag_zdrive"])
                 self.pfs_log.loc[int(self.curr_frame / 100)] = {
                     "datetime": datetime.now(),
                     "frame": self.curr_frame,
-                    # 'pfs': self.core.get_position(self.pfs_pars['tag_pfs']),
-                    "zdrive": self.core.get_position(
-                        self.pfs_pars["tag_zdrive"]
-                    ),
+                    "pfs": pfs_offset,
+                    "zdrive": zdrive,
                     "state": pfs_state,
                     "status": pfs_status,
                 }
+                # Expose the latest readings so the GUI can show live focus
+                # info during the run without its own (contending) Core reads.
+                self.last_pfs_state = pfs_state
+                self.last_pfs_status = pfs_status
+                self.last_pfs_offset = pfs_offset
+                self.last_zdrive = zdrive
             except Exception as exc:  # noqa: BLE001 - must never kill the MDA
                 logger.error(
                     "PFS logging raised on frame {} ({!r}); continuing the "

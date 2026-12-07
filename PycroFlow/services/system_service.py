@@ -311,6 +311,43 @@ class SystemService:
             )
         return self.imaging_system
 
+    # -- imaging focus / stage live readout --------------------------------
+    def imaging_live_state(self, allow_hardware=True):
+        """Return the imaging system's focus/stage snapshot, or None.
+
+        ``allow_hardware`` reads the MM Core directly (idle polling); pass
+        ``False`` while a run owns the Core to return the acquisition's cached
+        readings instead (``cached_state``). Never raises — an emulated or
+        minimal imaging system that lacks the methods yields ``None``.
+        """
+        img = self.imaging_system
+        if img is None:
+            return None
+        meth = "live_state" if allow_hardware else "cached_state"
+        fn = getattr(img, meth, None)
+        if not callable(fn):
+            return None
+        try:
+            return fn()
+        except Exception:  # pragma: no cover - defensive
+            return None
+
+    def imaging_engage_pfs(self):
+        """Engage + settle PFS on the imaging system (idle-only). No-op if N/A."""
+        img = self.imaging_system
+        fn = getattr(img, "engage_pfs", None)
+        if callable(fn):
+            return fn()
+        return None
+
+    def imaging_set_pfs_offset(self, offset):
+        """Set the PFS offset on the imaging system (idle-only)."""
+        img = self.imaging_system
+        fn = getattr(img, "set_pfs_offset", None)
+        if not callable(fn):
+            raise RuntimeError("imaging system has no settable PFS offset")
+        return fn(offset)
+
     def connect_illumination(self):
         """Build the illumination system.
 

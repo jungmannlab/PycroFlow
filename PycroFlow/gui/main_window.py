@@ -336,6 +336,8 @@ class PycroFlowMainWindow(QMainWindow):
         self.imaging_tab = ImagingTab(
             self._system_service,
             on_connect=lambda: self._connect_system("imaging"),
+            run_active=lambda: self._experiment_service.state
+            in _RUN_LOCK_STATES,
         )
         self.webcams_tab = WebcamsTab(
             self._system_service, on_config_changed=self._attach_monitoring

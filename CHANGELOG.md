@@ -7,8 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Live focus & stage readout on the Imaging tab.** The tab now shows live PFS
+  state/status (colour-coded), **PFS offset**, z-drive, XY stage, exposure and
+  acquisition progress, with small sparklines of z-drive / PFS-offset drift over
+  a run, plus idle-only manual controls to **engage PFS** and **set the PFS
+  offset**. It polls the MM Core only when idle; while a run owns the Core it
+  shows the acquisition's own cached per-frame readings instead (no contention).
+  The PFS offset (`tag_pfs`) is now also recorded in the per-frame
+  `*_pfs.xlsx` log and probed at connect (it was previously commented out).
+
 ### Fixed
 
+- **Single-FOV acquisitions now engage + settle PFS before recording.**
+  Previously only the multi-position path re-engaged PFS after a stage move; a
+  single-FOV run (``use_positions`` off) never did, so if the MM acquisition
+  engine interrupted continuous focus the movie could record out of focus even
+  though Live looked fine. ``record_movie`` now engages PFS and waits for a
+  healthy status before every acquisition (best-effort; disable with
+  ``imaging.engage_pfs: false``).
 - **Imaging connect no longer hangs forever on "connecting…".** The connect-time
   self-test acquisition (`test_acquisition`) blocks until Micro-Manager's
   acquisition completes; when MM's acquisition engine or the

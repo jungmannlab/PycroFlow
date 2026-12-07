@@ -16,6 +16,7 @@ def _make_config():
         # ImagingSystem.__init__ seeds a PFS log from these tags via the
         # (mocked) Core; values are irrelevant, only the keys must exist.
         "pfs_pars": {
+            "tag_pfs": "PFSOffset",
             "tag_zdrive": "ZDrive",
             "tag_status": "PFS",
             "prop_status": "PFS Status",
@@ -65,6 +66,11 @@ class TestImaging(unittest.TestCase):
         # Avoid touching a real Micro-Manager: hand back mock Core/Studio and
         # neutralize the filesystem MM-Core lock.
         self.mock_core = MagicMock(name="core")
+        # PFS property reads: a healthy status so engage_pfs() settles at once
+        # (a bare MagicMock status reads as unhealthy and would spin the
+        # engage_pfs timeout). Position reads return a number.
+        self.mock_core.get_property.return_value = "Locked in Focus"
+        self.mock_core.get_position.return_value = 100.0
         self.mock_studio = MagicMock(name="studio")
         patch(
             "PycroFlow.services.mm_core.get_core", return_value=self.mock_core
@@ -129,6 +135,76 @@ class TestImaging(unittest.TestCase):
         ) as run_test:
             pim.ImagingSystem(cfg)
         run_test.assert_not_called()
+
+    def test_live_state_reads_focus_and_stage(self):
+        """live_state() snapshots PFS / z / xy / exposure from the Core."""
+        self.mock_core.get_exposure.return_value = 100.0
+        self.mock_core.get_x_position.return_value = 1.0
+        self.mock_core.get_y_position.return_value = 2.0
+        isy = pim.ImagingSystem(_make_config())
+        st = isy.live_state()
+        self.assertEqual(st["pfs_status"], "Locked in Focus")
+        self.assertEqual(st["pfs_offset"], 100.0)
+        self.assertEqual(st["zdrive"], 100.0)
+        self.assertEqual(st["xy"], (1.0, 2.0))
+        self.assertEqual(st["exposure"], 100.0)
+        self.assertIn("acquiring", st)
+
+    def test_live_state_never_raises_on_bad_core(self):
+        """A Core whose reads raise yields None fields, not an exception."""
+        isy = pim.ImagingSystem(_make_config())
+        self.mock_core.get_position.side_effect = RuntimeError("zmq down")
+        self.mock_core.get_property.side_effect = RuntimeError("zmq down")
+        st = isy.live_state()
+        self.assertIsNone(st["pfs_status"])
+        self.assertIsNone(st["zdrive"])
+
+    def test_record_movie_engages_pfs(self):
+        """Every acquisition engages+settles PFS (single-FOV path too)."""
+        isy = pim.ImagingSystem(_make_config())
+        isy._assign_protocol(_make_protocol())
+        self.mock_core.set_property.reset_mock()
+        isy.record_movie(
+            TEST_OUTPUT_DIR, "m", "m", {"frames": 10, "t_exp": 100}
+        )
+        self.mock_core.set_property.assert_any_call(
+            "PFS", "PFS in Range", "On"
+        )
+
+    def test_record_movie_can_skip_pfs_engage(self):
+        """imaging.engage_pfs == False leaves PFS untouched by the acquisition."""
+        cfg = _make_config()
+        cfg["engage_pfs"] = False
+        isy = pim.ImagingSystem(cfg)
+        isy._assign_protocol(_make_protocol())
+        self.mock_core.set_property.reset_mock()
+        isy.record_movie(
+            TEST_OUTPUT_DIR, "m2", "m2", {"frames": 10, "t_exp": 100}
+        )
+        engaged = [
+            c
+            for c in self.mock_core.set_property.call_args_list
+            if "On" in c.args
+        ]
+        self.assertEqual(engaged, [])
+
+    def test_set_pfs_offset_writes_the_offset(self):
+        isy = pim.ImagingSystem(_make_config())
+        self.mock_core.set_position.reset_mock()
+        isy.set_pfs_offset(123.0)
+        self.mock_core.set_position.assert_called_with("PFSOffset", 123.0)
+
+    def test_run_start_snapshot_captured_at_run_start(self):
+        """prepare_savedir() snapshots focus/stage; it surfaces in the state."""
+        isy = pim.ImagingSystem(_make_config())
+        self.assertIsNone(isy.run_start_state)
+        isy.prepare_savedir()
+        self.assertIsNotNone(isy.run_start_state)
+        self.assertEqual(isy.run_start_state["zdrive"], 100.0)
+        self.assertEqual(isy.run_start_state["pfs_offset"], 100.0)
+        # Exposed to the GUI via live_state() and cached_state().
+        self.assertEqual(isy.live_state()["run_start"]["zdrive"], 100.0)
+        self.assertEqual(isy.cached_state()["run_start"]["zdrive"], 100.0)
 
     def test_prepare_savedir_appends_when_folder_exists(self):
         """An existing target folder gets the first free _1/_2 suffix rather
