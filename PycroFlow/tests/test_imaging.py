@@ -91,6 +91,45 @@ class TestImaging(unittest.TestCase):
         self.assertTrue(os.path.isdir(run_dir))
         self.assertEqual(isy.config["save_dir"], run_dir)
 
+    def test_self_test_timeout_does_not_block_connect(self):
+        """A hanging self-test acquisition must not hang connect (watchdog)."""
+        import threading
+        import time
+
+        release = threading.Event()
+
+        def _hang(self):
+            # Safety cap so a regression can't hang CI forever; a working
+            # watchdog returns long before this.
+            release.wait(3.0)
+            return 0
+
+        cfg = _make_config()
+        cfg["test_acquisition_timeout_s"] = 0.3
+        try:
+            with patch.object(
+                pim.ImagingSystem, "_run_test_acquisition", _hang
+            ):
+                start = time.monotonic()
+                isy = pim.ImagingSystem(cfg)
+                elapsed = time.monotonic() - start
+        finally:
+            release.set()
+        # Connect finished despite the self-test hanging, and did NOT wait for
+        # the full 3s hang — the 0.3s watchdog let it proceed.
+        self.assertIsNotNone(isy.core)
+        self.assertLess(elapsed, 2.0)
+
+    def test_self_test_skipped_when_timeout_zero(self):
+        """imaging.test_acquisition_timeout_s == 0 skips the self-test."""
+        cfg = _make_config()
+        cfg["test_acquisition_timeout_s"] = 0
+        with patch.object(
+            pim.ImagingSystem, "_run_test_acquisition"
+        ) as run_test:
+            pim.ImagingSystem(cfg)
+        run_test.assert_not_called()
+
     def test_prepare_savedir_appends_when_folder_exists(self):
         """An existing target folder gets the first free _1/_2 suffix rather
         than erroring — so running into one save_dir twice never collides."""

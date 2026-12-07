@@ -120,6 +120,13 @@ def _pfs_is_unhealthy(pfs_status):
 SUPPORTING_DIRNAME = "supporting_data"
 #: Acquisition roles whose movies live under ``supporting_data/``.
 SUPPORTING_ROLES = ("dark", "monitor")
+
+#: Seconds the connect-time self-test acquisition may run before the connect
+#: gives up on it and proceeds anyway (so a stuck MM acquisition engine / broken
+#: ZMQ image stream never leaves imaging hanging on "connecting…"). Overridable
+#: per setup via ``imaging.test_acquisition_timeout_s``; ``0`` skips the
+#: self-test entirely.
+DEFAULT_TEST_ACQ_TIMEOUT_S = 30.0
 #: Default dataset-folder name template (see ``filename_template``).
 DEFAULT_FILENAME_TEMPLATE = "round{round}_{name}"
 
@@ -317,8 +324,13 @@ class ImagingSystem(AbstractSystem):
         self._mm_lock = MmCoreLock()
         self._mm_lock.acquire()
 
+        # Step-by-step connect logging: each line below is the LAST one printed
+        # if that step hangs, so a stuck connect is never ambiguous in the log.
+        logger.debug("imaging connect: acquiring MM Core…")
         self.core = _mm_core.get_core()
+        logger.debug("imaging connect: MM Core ready; acquiring MM Studio…")
         self.studio = _mm_core.get_studio()
+        logger.debug("imaging connect: MM Studio ready.")
 
         self.handler_ref = None
 
@@ -361,6 +373,7 @@ class ImagingSystem(AbstractSystem):
         #     'prop_status': 'PFS Status',
         #     'deltat': 10}
 
+        logger.debug("imaging connect: probing PFS / z-drive state…")
         self.pfs_pars = config["pfs_pars"]
         self.pfs_log = pd.DataFrame(
             {
@@ -398,8 +411,10 @@ class ImagingSystem(AbstractSystem):
         self._savedir_ready = False
         self.create_starttime()
 
-        # test whether all is set up correctly
+        # test whether all is set up correctly (bounded — see test_acquisition)
+        logger.debug("imaging connect: running self-test acquisition…")
         self.test_acquisition()
+        logger.debug("imaging connect: self-test acquisition done.")
 
         self.acq_lock = threading.Lock()
         self.acq_pause = threading.Event()
@@ -641,6 +656,83 @@ class ImagingSystem(AbstractSystem):
         )
 
     def test_acquisition(self):
+        """Fail-early self-test, bounded by a timeout so connect can't hang.
+
+        Runs a short throwaway acquisition in a watchdog thread. If MM's
+        acquisition engine or the pycromanager<->MM ZMQ image stream is stuck
+        (the acquisition never completes), the ``with Acquisition(...)`` block
+        would otherwise block forever and leave the imaging tab on
+        "connecting…". We bound it: after
+        ``imaging.test_acquisition_timeout_s`` seconds (default
+        :data:`DEFAULT_TEST_ACQ_TIMEOUT_S`) we log a loud warning and let the
+        connect finish anyway. ``0`` skips the self-test entirely.
+        """
+        timeout = self.config.get(
+            "test_acquisition_timeout_s", DEFAULT_TEST_ACQ_TIMEOUT_S
+        )
+        try:
+            timeout = float(timeout)
+        except (TypeError, ValueError):
+            timeout = DEFAULT_TEST_ACQ_TIMEOUT_S
+        if timeout <= 0:
+            logger.info(
+                "imaging self-test acquisition skipped "
+                "(imaging.test_acquisition_timeout_s <= 0)."
+            )
+            return
+
+        result = {"streamed": None, "error": None}
+
+        def _worker():
+            try:
+                result["streamed"] = self._run_test_acquisition()
+            except BaseException as exc:  # reported back on the caller thread
+                result["error"] = exc
+
+        worker = threading.Thread(
+            target=_worker, name="pycroflow-test-acq", daemon=True
+        )
+        worker.start()
+        worker.join(timeout)
+        if worker.is_alive():
+            logger.warning(
+                "imaging self-test acquisition did not finish within {:.0f}s — "
+                "connecting anyway. MM's acquisition engine or the "
+                "pycromanager<->MM ZMQ image stream is likely stuck; real runs "
+                "and the Live preview may show NO images even though the "
+                "connection and MM's own native Live work. Align the MM 2.0 "
+                "nightly with pycromanager 1.0, or set "
+                "imaging.test_acquisition_timeout_s (0 skips this "
+                "self-test).".format(timeout)
+            )
+            return
+        if result["error"] is not None:
+            raise result["error"]
+
+        if result["streamed"] == 0:
+            logger.error(
+                "test acquisition completed but 0/10 frames reached the "
+                "pycromanager (Python) client. The MM connection and MM's own "
+                "native Live can still work in this state — this is the "
+                "signature of a pycromanager 1.0 <-> Micro-Manager nightly "
+                "version mismatch or a blocked ZMQ image stream. Until it is "
+                "resolved, both orchestrated runs and the Live preview will "
+                "show NO images even though fluidics run normally. Align the "
+                "MM 2.0 nightly with pycromanager 1.0 (see the Acquisition "
+                "import note in imaging.py)."
+            )
+        else:
+            logger.info(
+                "test acquisition streamed {}/10 frames to the Python "
+                "client.".format(result["streamed"])
+            )
+
+    def _run_test_acquisition(self):
+        """Run the throwaway self-test acquisition; return frames streamed.
+
+        Separated from :meth:`test_acquisition` so the latter can run it under a
+        watchdog timeout. Blocks until the acquisition completes (or hangs).
+        """
         # test the possibility to acquire (fail early)
         if self.studio.live().is_live_mode_on():
             self.studio.live().set_live_mode_on(False)
@@ -679,23 +771,7 @@ class ImagingSystem(AbstractSystem):
                 acq.acquire(events)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
-        if streamed["n"] == 0:
-            logger.error(
-                "test acquisition completed but 0/10 frames reached the "
-                "pycromanager (Python) client. The MM connection and MM's own "
-                "native Live can still work in this state — this is the "
-                "signature of a pycromanager 1.0 <-> Micro-Manager nightly "
-                "version mismatch or a blocked ZMQ image stream. Until it is "
-                "resolved, both orchestrated runs and the Live preview will "
-                "show NO images even though fluidics run normally. Align the "
-                "MM 2.0 nightly with pycromanager 1.0 (see the Acquisition "
-                "import note in imaging.py)."
-            )
-        else:
-            logger.info(
-                "test acquisition streamed {}/10 frames to the Python "
-                "client.".format(streamed["n"])
-            )
+        return streamed["n"]
 
     def record_movie(self, acq_dir, acq_name, pfs_name, acquisition_config):
         """Record a movie via pycromanager.
