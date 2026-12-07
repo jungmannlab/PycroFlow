@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Imaging connect no longer hangs forever on "connecting…".** The connect-time
+  self-test acquisition (`test_acquisition`) blocks until Micro-Manager's
+  acquisition completes; when MM's acquisition engine or the
+  pycromanager↔MM ZMQ image stream is stuck (e.g. a pycromanager-1.0 ↔
+  MM-nightly mismatch), it never returns, so imaging sat on "connecting…"
+  indefinitely. The self-test now runs under a watchdog **timeout** (default
+  30 s, set `imaging.test_acquisition_timeout_s` per setup; `0` skips it): on
+  timeout it logs a loud warning and lets the connect finish. Added
+  step-by-step connect logging (`acquiring MM Core… / Studio… / probing PFS… /
+  running self-test…`) so a stuck connect's location is unambiguous in the log.
+
 ## [0.3.10] - 2026-12-07
 
 ### Fixed
