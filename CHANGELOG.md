@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.9] - 2026-12-07
+
+### Added
+
+- **Doctor tab shows where setups, the `.env`, and the config home live.** A
+  new "Locations" group reports the resolved on-disk paths: the writable
+  per-user setups directory (where to drop a `<name>.yaml` — real rigs are not
+  shipped), the read-only built-in setups directory (emulated setups +
+  `Template` only), the `.env` holding connectivity secrets (registry
+  URL/token, monet, spill port), and the config home (`PYCROFLOW_HOME` or its
+  resolved per-user fallback). This answers "where do my setups go and why did
+  a shipped one disappear after an update?" without guessing.
+  `configs.builtin_setups_dir()` exposes the shipped dir for the check.
+
+### Fixed
+
+- **GUI no longer freezes when a design is loaded/dropped on a real rig.**
+  Loading or drag&dropping an experiment design auto-(re)connected the imaging
+  system, which on a real setup attaches to Micro-Manager on the GUI thread —
+  so if MM/the ZMQ bridge wasn't up, the UI hung for a very long time on
+  pycromanager's connect. A design load now (re)connects imaging only when it
+  is already connected (or the setup is emulated and the connect is instant);
+  otherwise imaging waits for an explicit Connect / Translate / run-start. Fluid
+  and illumination still autoconnect (they run off the GUI thread). Imaging's
+  `save_dir`/`base_name` are resolved from the live design at run start, so
+  deferring the connect changes nothing about where data lands.
+
 ## [0.3.8] - 2026-12-02
 
 ### Changed
