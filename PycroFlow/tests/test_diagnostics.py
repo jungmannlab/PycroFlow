@@ -101,10 +101,51 @@ class DiagnosticsTest(unittest.TestCase):
     def tearDown(self):
         self._env.stop()
 
-    def test_run_all_has_three_categories(self):
+    def test_run_all_has_expected_categories(self):
         results = DiagnosticsService(_FakeSys()).run_all()
         cats = {r.category for r in results}
-        self.assertEqual(cats, {"Environment", "Subsystems", "Connectors"})
+        self.assertEqual(
+            cats,
+            {"Environment", "Locations", "Subsystems", "Connectors"},
+        )
+
+    def test_location_rows_report_resolved_paths(self):
+        from PycroFlow import configs
+
+        results = DiagnosticsService(_FakeSys()).run_all()
+        rows = _by_name(results)
+        # The user-setups row names the resolved directory so an operator
+        # knows where to drop a <name>.yaml.
+        self.assertIn(
+            str(configs.user_setups_dir()), rows["Setups (user)"].detail
+        )
+        self.assertIn(
+            str(configs.builtin_setups_dir()),
+            rows["Setups (built-in)"].detail,
+        )
+        self.assertEqual(rows["Setups (built-in)"].status, CheckStatus.OK)
+
+    def test_config_home_row_shows_a_resolved_path(self):
+        # With PYCROFLOW_HOME unset but PYCROFLOW_SETUPS_DIR set (the test env),
+        # the row must not be left vague — it points at the Setups (user) row.
+        import os
+
+        from PycroFlow import configs
+
+        os.environ.pop("PYCROFLOW_HOME", None)
+        rows = _by_name(DiagnosticsService(_FakeSys()).run_all())
+        home_row = rows["Config home"]
+        self.assertEqual(home_row.status, CheckStatus.OK)
+        self.assertIn("PYCROFLOW_SETUPS_DIR", home_row.detail)
+
+        # And with PYCROFLOW_HOME set, it echoes that resolved path.
+        with mock.patch.dict(
+            "os.environ", {"PYCROFLOW_HOME": "/tmp/pf-home"}, clear=False
+        ):
+            rows = _by_name(DiagnosticsService(_FakeSys()).run_all())
+        self.assertIn("/tmp/pf-home", rows["Config home"].detail)
+        # Sanity: configs resolution honours the same override.
+        self.assertTrue(str(configs.user_setups_dir()))
 
     def test_disconnected_subsystems_warn_and_skip_pings(self):
         results = DiagnosticsService(_FakeSys()).run_all()

@@ -7,17 +7,19 @@ service: it runs a list of named checks and returns structured
 
 Each check is defensive — it never raises (an unexpected error becomes a
 ``FAIL`` row) — and verifies as much as is cheaply possible without side
-effects: cached connection state, a serial ``get_status`` round-trip to each
-fluid device, a Micro-Manager Core ping, the monet library plus whether its
+effects: the on-disk locations setups / ``.env`` / config home resolve to, the
+cached connection state, a serial ``get_status`` round-trip to each fluid
+device, a Micro-Manager Core ping, the monet library plus whether its
 config/protocol YAMLs loaded, the requested microscope was found, and its
 calibration database (server URL or local file) is reachable, and an HTTP
 reachability probe of the picasso-registry's ``/health`` endpoint.
 
 Checks that talk to the instruments (the serial pings, the MM Core ping) are
 **skipped while a run is active** so they never contend with the orchestrator
-for the bus; cached state and the network/library checks still run. Adding a
-new connector is adding one small method that returns ``(status, detail)`` and
-calling it from :meth:`DiagnosticsService.run_all`.
+for the bus; cached state, the on-disk location rows, and the network/library
+checks still run. Adding a new connector (or location row) is adding one small
+method that returns ``(status, detail)`` and calling it from the matching
+``_*_checks`` helper invoked by :meth:`DiagnosticsService.run_all`.
 
 No secrets are ever placed in a result detail — the registry bearer token is
 sent in the probe's ``Authorization`` header but never echoed back.
@@ -110,6 +112,7 @@ class DiagnosticsService:
         """Run every check and return the rows (grouped category by category)."""
         results: List[CheckResult] = []
         results.extend(self._environment_checks())
+        results.extend(self._location_checks())
         results.extend(self._subsystem_checks())
         results.extend(self._connector_checks())
         return results
@@ -151,6 +154,95 @@ class DiagnosticsService:
             return CheckStatus.WARN, "no setup loaded"
         emulated = " (emulated)" if self._sys.is_emulated() else ""
         return CheckStatus.OK, "{}{}".format(name, emulated)
+
+    # -- locations ------------------------------------------------------------
+    def _location_checks(self) -> List[CheckResult]:
+        """Report where setups, the ``.env``, and the config home live on disk.
+
+        Purely informational (no I/O beyond a ``stat``/``glob``): the point is
+        to show the resolved paths so an operator knows where to drop a setup
+        YAML (user setups are not shipped) and where secrets are read from.
+        """
+        return [
+            self._run("Setups (user)", "Locations", self._check_setups_user),
+            self._run(
+                "Setups (built-in)", "Locations", self._check_setups_builtin
+            ),
+            self._run(".env (secrets)", "Locations", self._check_env_file),
+            self._run("Config home", "Locations", self._check_config_home),
+        ]
+
+    def _check_setups_user(self) -> Tuple[CheckStatus, str]:
+        """Writable per-user setups dir — where to drop e.g. Ibidi.yaml."""
+        from PycroFlow import configs
+
+        udir = configs.user_setups_dir()
+        via = (
+            " (via PYCROFLOW_SETUPS_DIR)"
+            if os.environ.get("PYCROFLOW_SETUPS_DIR")
+            else ""
+        )
+        if not udir.is_dir():
+            detail = (
+                "{}{} — does not exist yet (created on first save; "
+                "drop <name>.yaml here)".format(udir, via)
+            )
+            return CheckStatus.WARN, detail
+        names = sorted(p.stem for p in udir.glob("*.yaml"))
+        if not names:
+            detail = "{}{} — empty (drop <name>.yaml here)".format(udir, via)
+            return CheckStatus.WARN, detail
+        return CheckStatus.OK, "{}{} — {} setup(s): {}".format(
+            udir, via, len(names), ", ".join(names)
+        )
+
+    def _check_setups_builtin(self) -> Tuple[CheckStatus, str]:
+        """Read-only shipped setups dir (emulated setups + Template)."""
+        from PycroFlow import configs
+
+        sdir = configs.builtin_setups_dir()
+        names = (
+            sorted(p.stem for p in sdir.glob("*.yaml"))
+            if sdir.is_dir()
+            else []
+        )
+        return CheckStatus.OK, "{} — read-only: {}".format(
+            sdir, ", ".join(names) or "(none)"
+        )
+
+    def _check_env_file(self) -> Tuple[CheckStatus, str]:
+        """The ``.env`` holding connectivity secrets (registry token …)."""
+        from PycroFlow import setup_core
+
+        ep = setup_core.env_path()
+        if ep.is_file():
+            detail = (
+                "{} — present (registry URL/token, monet, "
+                "spill port)".format(ep)
+            )
+            return CheckStatus.OK, detail
+        detail = "{} — not present (using shell env / defaults)".format(ep)
+        return CheckStatus.WARN, detail
+
+    def _check_config_home(self) -> Tuple[CheckStatus, str]:
+        """``PYCROFLOW_HOME`` (set by the frozen launcher) or its fallback."""
+        home = os.environ.get("PYCROFLOW_HOME")
+        if home:
+            return CheckStatus.OK, "{} (PYCROFLOW_HOME)".format(home)
+        if os.environ.get("PYCROFLOW_SETUPS_DIR"):
+            # Setups are explicitly redirected, so there is no single home dir
+            # (the actual setups dir is shown in the "Setups (user)" row).
+            return (
+                CheckStatus.OK,
+                "PYCROFLOW_HOME unset (setups via PYCROFLOW_SETUPS_DIR)",
+            )
+        # No frozen launcher: the per-user config base is the setups dir's
+        # parent — resolve + show it so the location is never left implicit.
+        from PycroFlow import configs
+
+        base = configs.user_setups_dir().parent
+        detail = "{} (PYCROFLOW_HOME unset; per-user default)".format(base)
+        return CheckStatus.OK, detail
 
     # -- subsystems -----------------------------------------------------------
     def _subsystem_checks(self) -> List[CheckResult]:
