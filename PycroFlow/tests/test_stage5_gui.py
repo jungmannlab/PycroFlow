@@ -1559,35 +1559,35 @@ class TestConnectionFlow(unittest.TestCase):
         # Guard: the handler keys off is_emulated(), so prove the flip took.
         self.assertFalse(w._system_service.is_emulated())
 
-    def test_design_load_does_not_connect_real_imaging(self):
-        # Regression: on a REAL (non-emulated) rig with imaging NOT yet
-        # connected, loading/dropping a design must NOT connect imaging — that
-        # attaches to Micro-Manager on the GUI thread and froze the UI for a
-        # long time whenever MM wasn't up. Fluid and illumination still
-        # autoconnect (off the GUI thread); imaging waits for an explicit
-        # Connect / Translate / run.
+    def test_design_load_connects_imaging_on_real_rig(self):
+        # A design load autoconnects imaging on a real rig too (restored after
+        # the 0.3.9 over-correction): connecting runs off the GUI thread, so it
+        # no longer freezes when MM isn't up.
         w = self._win()
         self._make_real_rig(w)
         requested = self._design_change_requests(w)
-        self.assertNotIn("imaging", requested)
-        self.assertIn("fluid", requested)
-        self.assertIn("illumination", requested)
+        self.assertEqual(requested, {"fluid", "imaging", "illumination"})
 
-    def test_design_load_refreshes_already_connected_real_imaging(self):
-        # On a real rig where imaging IS already connected, a design load must
-        # still refresh it (use_positions / folder layout bind at connect) — the
-        # GUI-thread connect is safe here because MM is already up.
+    def test_design_load_leaves_connected_imaging_untouched(self):
+        # An already-connected imaging system is NOT reconnected on a design
+        # load — avoids churning the MM/ZMQ connection on every design edit.
         w = self._win()
         self._make_real_rig(w)
         w._system_service.imaging_system = object()  # already connected
-        self.assertIn("imaging", self._design_change_requests(w))
+        self.assertNotIn("imaging", self._design_change_requests(w))
 
-    def test_design_load_connects_emulated_imaging(self):
-        # On an emulated setup the imaging connect is in-process and instant, so
-        # a design load brings it up (keeps the one-click emulated flow intact).
-        w = self._win()  # default Emulator setup is emulated
-        self.assertTrue(w._system_service.is_emulated())
-        self.assertIn("imaging", self._design_change_requests(w))
+    def test_imaging_connect_runs_off_the_gui_thread(self):
+        # Guard against the freeze class: imaging connect must be dispatched via
+        # run_in_background (never a blocking inline call on the GUI thread), so
+        # autoconnect / Translate / toolbar Connect can't hang the UI when MM is
+        # down.
+        from unittest.mock import patch
+        from PycroFlow.gui import main_window as mw
+
+        w = self._win()
+        with patch.object(mw, "run_in_background") as bg:
+            w._connect_system("imaging", warn_missing=False)
+        bg.assert_called_once()
 
     def test_status_bar_confirms_connections(self):
         import PycroFlow
