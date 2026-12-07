@@ -59,57 +59,17 @@ from PycroFlow.orchestration import AbstractSystem
 # services.mm_core supersedes PyMgrSingleton — Stage 5's in-process Qt GUI
 # needs a single shared Core that monet can also see. Use the new accessor
 # transparently here so the old singleton stays valid as a fallback.
+from PycroFlow.pfs_status import is_unhealthy as pfs_status_is_unhealthy
 from PycroFlow.services import mm_core as _mm_core
 from PycroFlow.util import (
     ProgressBar,  # PyMgrSingleton kept for back-compat
     PyMgrSingleton,
 )
 
-# Nikon PFS statuses that mean focus is lost or unrecoverable. Comparison is
-# case-insensitive. If the vendor returns a status not in either set we fall
-# back to a substring 'fail' check and emit a WARNING so the new string gets
-# noticed.
-_PFS_BAD_STATUSES = frozenset(
-    s.lower()
-    for s in (
-        "Failed Focus",
-        "Out of Range",
-        "Searching",
-        "No IR Signal",
-        "Defocus",
-    )
-)
-_PFS_OK_STATUSES = frozenset(
-    s.lower()
-    for s in (
-        "Locked in Focus",
-        "Within Range",
-        "Focusing",
-        "Stationary",
-    )
-)
-
-
-def _pfs_is_unhealthy(pfs_status):
-    """Return True iff ``pfs_status`` indicates focus is lost.
-
-    Replaces the previous ``"failed" in pfs_status.lower()`` substring check
-    that misses other bad states. Unknown statuses fall back to the substring
-    rule + WARNING so the situation surfaces in logs.
-    """
-    if not pfs_status:
-        return False
-    s = pfs_status.lower()
-    if s in _PFS_BAD_STATUSES:
-        return True
-    if s in _PFS_OK_STATUSES:
-        return False
-    logger.warning(
-        "PFS returned an unrecognized status {!r}; falling back to "
-        "'fail' substring check. Consider adding it to _PFS_BAD_STATUSES "
-        "or _PFS_OK_STATUSES.".format(pfs_status)
-    )
-    return "fail" in s
+# PFS status classification lives in PycroFlow.pfs_status (the single source of
+# truth, shared with the GUI). Re-exported here under the historical name used
+# by call sites + tests.
+_pfs_is_unhealthy = pfs_status_is_unhealthy
 
 
 # --- results layout: dataset-folder naming + supporting-data routing --------
@@ -491,6 +451,16 @@ class ImagingSystem(AbstractSystem):
             "exposure": self._safe(self.core.get_exposure),
         }
 
+    def _run_meta(self):
+        """Acquisition-progress + run metadata common to both state views."""
+        return {
+            "acquiring": self.acquiring,
+            "curr_frame": self.curr_frame,
+            "curr_n_frames": self.curr_n_frames,
+            "run_start": self.run_start_state,
+            "last_dataset": self.last_dataset_path,
+        }
+
     def live_state(self):
         """Snapshot of focus / stage / acquisition state for the GUI.
 
@@ -503,18 +473,12 @@ class ImagingSystem(AbstractSystem):
         -------
         dict
             ``pfs_state`` / ``pfs_status`` / ``pfs_offset`` / ``zdrive`` /
-            ``xy`` / ``exposure`` plus ``acquiring`` / ``curr_frame`` /
-            ``curr_n_frames`` and ``run_start`` (the run-start snapshot).
+            ``xy`` / ``exposure`` plus the :meth:`_run_meta` keys
+            (``acquiring`` / ``curr_frame`` / ``curr_n_frames`` / ``run_start``
+            / ``last_dataset``).
         """
         snap = self._focus_snapshot()
-        snap.update(
-            {
-                "acquiring": self.acquiring,
-                "curr_frame": self.curr_frame,
-                "curr_n_frames": self.curr_n_frames,
-                "run_start": self.run_start_state,
-            }
-        )
+        snap.update(self._run_meta())
         return snap
 
     def cached_state(self):
@@ -531,10 +495,7 @@ class ImagingSystem(AbstractSystem):
             "zdrive": self.last_zdrive,
             "xy": None,
             "exposure": None,
-            "acquiring": self.acquiring,
-            "curr_frame": self.curr_frame,
-            "curr_n_frames": self.curr_n_frames,
-            "run_start": self.run_start_state,
+            **self._run_meta(),
         }
 
     def set_pfs_offset(self, offset):
@@ -567,7 +528,7 @@ class ImagingSystem(AbstractSystem):
             logger.warning("could not engage PFS: {!r}".format(exc))
             return False
         deadline = time.time() + max(0.0, timeout_s)
-        status = self._read_pfs_status()
+        status = None
         while time.time() < deadline:
             status = self._read_pfs_status()
             if status is not None and not _pfs_is_unhealthy(status):

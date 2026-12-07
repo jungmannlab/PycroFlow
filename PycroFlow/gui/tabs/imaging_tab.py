@@ -23,9 +23,10 @@ from PyQt6.QtWidgets import (
 from PycroFlow.gui.widgets.sparkline import Sparkline
 from PycroFlow.gui.widgets.worker import run_in_background
 
-#: PFS statuses that read as "in focus" (lower-cased comparison).
-_PFS_OK = {"locked in focus", "focusing", "within range of focus search"}
-_PFS_BAD = {"out of focus", "failed focus", "focus lost", "defocus"}
+# PFS status classification is shared with the imaging backend via
+# PycroFlow.pfs_status (dependency-light — no pycromanager pulled in), so the
+# colour coding never diverges from what the acquisition treats as in-focus.
+from PycroFlow.pfs_status import is_healthy, is_unhealthy
 
 
 class ImagingTab(QWidget):
@@ -204,6 +205,11 @@ class ImagingTab(QWidget):
             self.acq_label.setText("idle")
         self.zdrive_spark.push(state.get("zdrive"))
         self.offset_spark.push(state.get("pfs_offset"))
+        last = state.get("last_dataset")
+        if last:
+            import os
+
+            self.last_acq_label.setText(os.path.basename(str(last)))
 
     # -- manual controls -------------------------------------------------------
     def _on_engage_clicked(self):
@@ -218,7 +224,17 @@ class ImagingTab(QWidget):
             self._update_controls_enabled()
             self._poll()
 
-        run_in_background(self, work, on_done=done, on_error=lambda e: done(e))
+        def err(exc):
+            from PyQt6.QtWidgets import QMessageBox
+
+            self._update_controls_enabled()
+            QMessageBox.warning(
+                self,
+                "Engage PFS",
+                "Could not engage PFS:\n\n{!r}".format(exc),
+            )
+
+        run_in_background(self, work, on_done=done, on_error=err)
 
     def _on_set_offset_clicked(self):
         if self._svc.imaging_system is None or self._run_active():
@@ -318,14 +334,15 @@ class ImagingTab(QWidget):
     def _format_pfs(self, state):
         status = state.get("pfs_status")
         pfs_state = state.get("pfs_state")
-        text = status if status is not None else "—"
-        s = str(status).strip().lower() if status is not None else ""
-        if s in _PFS_BAD or (s and "fail" in s):
+        text = str(status) if status is not None else "—"
+        if status is None:
+            color = "#777777"
+        elif is_unhealthy(status):
             color = "#c62828"
-        elif s in _PFS_OK:
+        elif is_healthy(status):
             color = "#2e7d32"
         else:
-            color = "#b8860b" if status else "#777777"
+            color = "#b8860b"
         suffix = ""
         if pfs_state is not None:
             suffix = "  ({})".format(pfs_state)

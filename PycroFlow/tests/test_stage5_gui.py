@@ -4081,6 +4081,17 @@ class TestImagingTab(unittest.TestCase):
         self.assertIn("start 11.50", tab.offset_label.text())
         self.assertIn("z-drive 100.00", tab.runstart_label.text())
 
+    def test_pfs_colour_uses_shared_backend_classification(self):
+        # "Within Range" / "Out of Range" are backend statuses the tab's old
+        # private set didn't know; via the shared pfs_status module they now
+        # colour correctly (green / red), never silently amber.
+        svc = _FakeImagingSvc()
+        tab = self._tab(system_service=svc)
+        tab._apply_state({"pfs_status": "Within Range", "acquiring": False})
+        self.assertIn("2e7d32", tab.pfs_label.styleSheet())  # green
+        tab._apply_state({"pfs_status": "Out of Range", "acquiring": False})
+        self.assertIn("c62828", tab.pfs_label.styleSheet())  # red
+
     def test_acquiring_label_shows_frame_count(self):
         svc = _FakeImagingSvc()
         tab = self._tab(system_service=svc)
@@ -4113,11 +4124,15 @@ class TestImagingTab(unittest.TestCase):
         )
         self.assertFalse(tab.engage_btn.isEnabled())
 
-    def test_engage_and_set_offset_delegate_to_service(self):
+    def test_engage_and_set_offset_delegate_and_refresh(self):
         svc = _FakeImagingSvc()
         tab = self._tab(system_service=svc)
         tab._on_engage_clicked()
         self.assertTrue(svc.engaged)
+        # The done-callback re-polls, so the display is refreshed afterwards.
+        self.assertGreater(len(svc.allow_hardware_calls), 0)
+        before = len(svc.allow_hardware_calls)
         tab.offset_spin.setValue(42.0)
         tab._on_set_offset_clicked()
         self.assertEqual(svc.offset_set, 42.0)
+        self.assertGreater(len(svc.allow_hardware_calls), before)
