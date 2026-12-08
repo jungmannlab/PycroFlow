@@ -476,20 +476,22 @@ class FluidTab(QWidget):
         self._refresh_schematic_state()
 
     def _fluid_progress_fraction(self):
-        """0..1 progress of the running inject/pump-out, or None."""
+        """0..1 progress of the running inject/pump-out, or None.
+
+        Fully defensive: any shape/type problem (no provider, falsy/short
+        tuple, non-numeric or zero estimate) yields None so the schematic falls
+        back to snapping to the commanded volume.
+        """
         if self._fluid_progress is None:
             return None
         try:
             prog = self._fluid_progress()
-        except Exception:
-            return None
-        if not prog:
-            return None
-        elapsed, estimate = prog[0], prog[1]
-        try:
-            if estimate and estimate > 0:
-                return max(0.0, min(1.0, float(elapsed) / float(estimate)))
-        except (TypeError, ValueError, ZeroDivisionError):
+            if not prog:
+                return None
+            elapsed, estimate = float(prog[0]), float(prog[1])
+            if estimate > 0:
+                return max(0.0, min(1.0, elapsed / estimate))
+        except Exception:  # noqa: BLE001 - live display read, never raise
             return None
         return None
 
