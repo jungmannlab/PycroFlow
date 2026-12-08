@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **picasso-workflow analysis-folder export (`PycroFlow.analysis_export`).**
+  Generates a `start_workflow.py` + `src_loc.yaml` (matching the format the
+  picasso-workflow GUI emits/loads) pointing at an acquired run's per-channel
+  movies, so an Exchange-PAINT run is one step from analysis: load the folder in
+  the picasso-workflow GUI, review/edit, run. The single-dataset workflow is
+  `analysis_documentation → load_dataset_movie → picasso_localize →
+  picasso_undrift_rcc → picasso_undrift_aim → save_single_dataset`; the
+  aggregation is `analysis_documentation → load_datasets_to_aggregate →
+  align_channels → save_datasets_aggregated`. Channel tags default to
+  `cell 1_<round>`. `export_from_run(run_dir)` scans a run folder and writes
+  `<run_dir>/analysis/`; re-export never clobbers operator edits unless
+  `overwrite=True`.
+
 ### Fixed
 
 - **Starting a run no longer spawns extra PycroFlow GUI instances (frozen

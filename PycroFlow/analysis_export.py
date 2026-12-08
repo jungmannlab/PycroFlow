@@ -1,0 +1,374 @@
+"""Generate a picasso-workflow ``analysis/`` folder for an acquired run.
+
+After an Exchange-PAINT run, PycroFlow can drop an ``analysis/`` folder next to
+the raw data containing the two files the **picasso-workflow GUI** loads when you
+point it at a results folder:
+
+* ``start_workflow.py`` — the Python workflow definition (the GUI parses it for
+  the ``datasets`` dict + the ``workflow_modules_sgl`` / ``workflow_modules_agg``
+  module lists, and it is directly runnable);
+* ``src_loc.yaml`` — the input dataset list (``#tags`` + ``filepath``), in the
+  ``picasso.io`` info format the GUI reads.
+
+The generated workflow is a sensible **starting point** the operator reviews,
+edits, and runs — it is not meant to be final. Modules used (the user's choice):
+
+* single dataset: ``analysis_documentation`` → ``load_dataset_movie`` →
+  ``picasso_localize`` → ``picasso_undrift_rcc`` → ``picasso_undrift_aim`` →
+  ``save_single_dataset``
+* aggregation: ``analysis_documentation`` → ``load_datasets_to_aggregate`` →
+  ``align_channels`` → ``save_datasets_aggregated``
+
+This module only writes text — it does **not** import picasso-workflow (that is a
+separate project). It mirrors the file format of the templates the
+picasso-workflow GUI itself emits.
+"""
+
+from __future__ import annotations
+
+import os
+import pprint
+from datetime import datetime
+
+import yaml
+from loguru import logger
+
+#: Default dataset name when the design doesn't supply one (user's convention).
+DEFAULT_DATASET_NAME = "cell 1"
+#: Sub-folder written next to the raw data.
+ANALYSIS_DIRNAME = "analysis"
+#: Run-folder entries that are not acquisition datasets (mirrors
+#: ``imaging.SUPPORTING_DIRNAME``; duplicated to keep this module free of the
+#: pycromanager-importing ``imaging`` module).
+_NON_DATASET_ENTRIES = frozenset({"supporting_data", ANALYSIS_DIRNAME})
+#: Top-level files treated as a movie dataset.
+_MOVIE_SUFFIXES = (".ome.tif", ".tif", ".tiff", ".nd2")
+
+
+def single_dataset_modules():
+    """The single-dataset workflow module list (``(name, params)`` tuples)."""
+    return [
+        ("analysis_documentation", {}),
+        (
+            "load_dataset_movie",
+            {
+                "filename": ("$$map", "filepath"),
+                "sample_movie": {
+                    "filename": "selected_frames.mp4",
+                    "n_sample": 40,
+                    "max_quantile": 0.9998,
+                    "fps": 2.0,
+                },
+                "load_camera_info": False,
+            },
+        ),
+        (
+            "picasso_localize",
+            {"fit_method": "mle", "gradient": 5000},
+        ),
+        ("picasso_undrift_rcc", {}),
+        ("picasso_undrift_aim", {}),
+        (
+            "save_single_dataset",
+            # One "<tag>.hdf5" per channel in an aggregation run.
+            {"filename": ("$$map", "#tags", None)},
+        ),
+    ]
+
+
+def aggregation_modules(sgl_modules=None):
+    """The aggregation workflow module list.
+
+    The ``load_datasets_to_aggregate`` step references the single-dataset
+    ``save_single_dataset`` result by its **zero-padded index** in the sgl list
+    (``NN_save_single_dataset``), so it is computed from ``sgl_modules`` to stay
+    correct if the single workflow is edited.
+    """
+    sgl = sgl_modules or single_dataset_modules()
+    try:
+        save_idx = next(
+            i for i, (n, _) in enumerate(sgl) if n == "save_single_dataset"
+        )
+    except StopIteration:  # pragma: no cover - sgl always has it
+        save_idx = len(sgl) - 1
+    save_ref = "all_results, single_dataset, $$all, {:02d}_save_single_dataset, filepath".format(  # noqa: E501
+        save_idx
+    )
+    return [
+        ("analysis_documentation", {}),
+        (
+            "load_datasets_to_aggregate",
+            {
+                "filepaths": ("$$get_prior_result", save_ref),
+                "tags": ("$$map", "#tags"),
+            },
+        ),
+        (
+            "align_channels",
+            {
+                "align_pars": {
+                    "max_iterations": 5,
+                    "convergence": 0.001,
+                    "force_method": "RCC",
+                    "max_shift": 50.0,
+                    "plot_histogram": False,
+                },
+                "fig_filename": "fig_align.png",
+                "crop_boundaries": True,
+            },
+        ),
+        ("save_datasets_aggregated", {}),
+    ]
+
+
+def src_loc_info(tags, filepaths):
+    """The ``src_loc.yaml`` content: a one-element list of the datasets dict."""
+    return [{"#tags": list(tags), "filepath": list(filepaths)}]
+
+
+def _render_assignment(name, obj):
+    """``name = <pretty python literal>`` (valid, readable Python)."""
+    body = pprint.pformat(obj, width=76, sort_dicts=False)
+    return "{} = {}".format(name, body)
+
+
+def render_start_workflow(tags, filepaths, aggregate=True):
+    """Return the text of a ``start_workflow.py`` for these datasets.
+
+    Parameters
+    ----------
+    tags : list of str
+        Channel / dataset identifiers (one per imager round).
+    filepaths : list of str
+        Imaging-data paths, one per tag (same order).
+    aggregate : bool, default True
+        Emit an aggregation workflow (single-dataset per channel + an
+        across-channel aggregation). ``False`` emits a single-dataset-only
+        workflow (``SingleWorkflowCoordinator``).
+
+    Returns
+    -------
+    str
+        Valid, runnable Python matching the picasso-workflow GUI's format.
+    """
+    datasets = {"#tags": list(tags), "filepath": list(filepaths)}
+    sgl = single_dataset_modules()
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    wf_type = (
+        "Aggregation Workflow" if aggregate else "Single-dataset Workflow"
+    )
+    coord = (
+        "AggregationWorkflowCoordinator"
+        if aggregate
+        else "SingleWorkflowCoordinator"
+    )
+
+    lines = [
+        "#!/usr/bin/env python",
+        '"""',
+        "Script Name: start_workflow.py",
+        "Generated by: PycroFlow",
+        "Generated on: {}".format(stamp),
+        "Workflow type: {}".format(wf_type),
+        "",
+        "A starting point for picasso-workflow analysis of a PycroFlow run.",
+        "Review / edit the modules + parameters, then run this file or load",
+        "this folder in the picasso-workflow GUI.",
+        '"""',
+        "",
+        "import os",
+        "from picasso import io",
+        "from picasso_workflow.metaworkflow import {}".format(coord),
+        "",
+        "# Confluence configuration (optional; set via environment variables).",
+        'confluence_url = os.getenv("CONFLUENCE_URL")',
+        'confluence_token = os.getenv("CONFLUENCE_TOKEN")',
+        'confluence_space = os.getenv("CONFLUENCE_SPACE")',
+        'base_page = os.getenv("CONFLUENCE_BASE_PAGE")',
+        "",
+        "# Dataset configuration (imager rounds -> acquired movies).",
+        _render_assignment("datasets", datasets),
+        "",
+        _render_assignment("workflow_modules_sgl", sgl),
+    ]
+    if aggregate:
+        lines += [
+            "",
+            _render_assignment(
+                "workflow_modules_agg", aggregation_modules(sgl)
+            ),
+        ]
+    lines += [
+        "",
+        "",
+        'if __name__ == "__main__":',
+        "    working_folder = os.path.dirname(os.path.abspath(__file__))",
+        '    src_loc_file = os.path.join(working_folder, "src_loc.yaml")',
+        "    io.save_info(src_loc_file, [datasets])",
+        "    analysis_name = os.path.split(working_folder)[-1]",
+        "",
+        "    coordinator = {}(".format(coord),
+        "        src_loc_file,",
+        "        analysis_name,",
+        "        working_folder,",
+        "        confluence_url,",
+        "        confluence_space,",
+        "        confluence_token,",
+        "        base_page,",
+        "        always_save=True,",
+        "    )",
+    ]
+    if aggregate:
+        lines.append(
+            "    coordinator.run_analysis("
+            "workflow_modules_sgl, workflow_modules_agg)"
+        )
+    else:
+        lines.append("    coordinator.run_analysis(workflow_modules_sgl)")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _dataset_movie_path(folder):
+    """The first image file inside a pycromanager dataset ``folder``, or None.
+
+    picasso's ``load_dataset_movie`` wants the first image file of a dataset,
+    not the folder — for a pycromanager NDTiff dataset that is
+    ``<prefix>_NDTiffStack.tif`` (the chunk with no ``_<n>`` index), e.g.
+    ``round1_LifeAct_1/round1_LifeAct_NDTiffStack.tif``. Falls back to the first
+    ``.ome.tif`` / ``.tif`` / ``.nd2`` in the folder.
+    """
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return None
+    nd = [n for n in names if n.endswith("NDTiffStack.tif")]
+    if nd:
+        return os.path.join(folder, nd[0])
+    movies = [n for n in names if n.lower().endswith(_MOVIE_SUFFIXES)]
+    if movies:
+        return os.path.join(folder, movies[0])
+    return None
+
+
+def analysis_targets_from_run(run_dir, dataset_name=DEFAULT_DATASET_NAME):
+    """Derive ``(tags, filepaths)`` by scanning a PycroFlow run folder.
+
+    Each top-level acquisition dataset becomes one channel: a pycromanager
+    dataset folder, or a top-level movie file (``.ome.tif`` / ``.tif`` /
+    ``.nd2``). ``supporting_data/`` (dark / monitor movies + PFS logs) and the
+    ``analysis/`` folder are skipped, and entries are sorted by name for a
+    stable channel order. The channel tag is ``<dataset_name>_<entry>`` so the
+    imager-round folder names (``round{round}_{name}`` from the design) carry
+    through as readable channel names.
+
+    Parameters
+    ----------
+    run_dir : str
+        The run's output folder (``imaging.config['save_dir']`` after a run).
+    dataset_name : str, default ``'cell 1'``
+        Prefix for every channel tag.
+
+    Returns
+    -------
+    (list of str, list of str)
+        ``(tags, filepaths)`` — possibly empty if nothing was acquired.
+    """
+    entries = []
+    for name in sorted(os.listdir(run_dir)):
+        if name in _NON_DATASET_ENTRIES or name.startswith("."):
+            continue
+        path = os.path.join(run_dir, name)
+        if os.path.isdir(path):
+            # A pycromanager dataset is a folder; picasso loads the FIRST image
+            # file inside it (e.g. ``<prefix>_NDTiffStack.tif``), not the folder.
+            entries.append((name, _dataset_movie_path(path) or path))
+        elif name.lower().endswith(_MOVIE_SUFFIXES):
+            # strip a single/double extension (.ome.tif)
+            base = name
+            for suf in _MOVIE_SUFFIXES:
+                if base.lower().endswith(suf):
+                    base = base[: -len(suf)]
+                    break
+            entries.append((base, path))
+    tags = ["{}_{}".format(dataset_name, n) for n, _ in entries]
+    filepaths = [p for _, p in entries]
+    return tags, filepaths
+
+
+def export_from_run(
+    run_dir,
+    dataset_name=DEFAULT_DATASET_NAME,
+    aggregate=True,
+    overwrite=False,
+):
+    """Scan ``run_dir`` and write ``run_dir/analysis/`` for picasso-workflow.
+
+    Convenience wrapper over :func:`analysis_targets_from_run` +
+    :func:`write_analysis_folder`. Returns the analysis folder path, or ``None``
+    when the run folder held no acquisition datasets (logged, not raised).
+    """
+    tags, filepaths = analysis_targets_from_run(run_dir, dataset_name)
+    if not tags:
+        logger.warning(
+            "analysis export: no acquisition datasets found in {} — "
+            "nothing written.".format(run_dir)
+        )
+        return None
+    out_dir = os.path.join(run_dir, ANALYSIS_DIRNAME)
+    return write_analysis_folder(
+        out_dir, tags, filepaths, aggregate=aggregate, overwrite=overwrite
+    )
+
+
+def write_analysis_folder(
+    out_dir, tags, filepaths, aggregate=True, overwrite=False
+):
+    """Write ``start_workflow.py`` + ``src_loc.yaml`` into ``out_dir``.
+
+    Parameters
+    ----------
+    out_dir : str
+        Target folder (created if needed) — typically ``<run_dir>/analysis``.
+    tags, filepaths : list of str
+        Channel tags and their imaging-data paths (same length / order).
+    aggregate : bool, default True
+        See :func:`render_start_workflow`.
+    overwrite : bool, default False
+        When False, an existing ``start_workflow.py`` is left untouched (so a
+        re-export never clobbers operator edits) and a warning is logged.
+
+    Returns
+    -------
+    str
+        ``out_dir``.
+    """
+    if len(tags) != len(filepaths):
+        raise ValueError(
+            "tags ({}) and filepaths ({}) must have equal length".format(
+                len(tags), len(filepaths)
+            )
+        )
+    if not tags:
+        raise ValueError("no datasets to export (empty tags/filepaths)")
+    os.makedirs(out_dir, exist_ok=True)
+    wf_path = os.path.join(out_dir, "start_workflow.py")
+    if os.path.exists(wf_path) and not overwrite:
+        logger.warning(
+            "analysis export: {} already exists; not overwriting (pass "
+            "overwrite=True to replace).".format(wf_path)
+        )
+        return out_dir
+    with open(wf_path, "w", encoding="utf-8") as f:
+        f.write(render_start_workflow(tags, filepaths, aggregate=aggregate))
+    with open(
+        os.path.join(out_dir, "src_loc.yaml"), "w", encoding="utf-8"
+    ) as f:
+        yaml.safe_dump(
+            src_loc_info(tags, filepaths), f, default_flow_style=False
+        )
+    logger.info(
+        "analysis export: wrote picasso-workflow folder -> {} "
+        "({} channel(s))".format(out_dir, len(tags))
+    )
+    return out_dir
