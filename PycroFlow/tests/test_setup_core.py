@@ -92,6 +92,19 @@ class TestEnvReadWrite(_TmpEnv):
         self.assertNotIn("old2", body)
         self.assertIn("FOO=bar", body)  # unrelated key untouched
 
+    def test_write_env_updates_live_process_env(self):
+        # A saved value takes effect in the running process immediately — the
+        # startup load is override=False, so a rotated token would otherwise be
+        # shadowed by the old os.environ value until a restart (Doctor 401).
+        os.environ[setup_core.ENV_REGISTRY_TOKEN] = "old-token"
+        setup_core.write_env({setup_core.ENV_REGISTRY_TOKEN: "new-token"})
+        self.assertEqual(
+            os.environ.get(setup_core.ENV_REGISTRY_TOKEN), "new-token"
+        )
+        # An empty value clears it in-process (treated as unset downstream).
+        setup_core.write_env({setup_core.ENV_REGISTRY_TOKEN: ""})
+        self.assertNotIn(setup_core.ENV_REGISTRY_TOKEN, os.environ)
+
     def test_written_file_is_private(self):
         ep = setup_core.write_env({setup_core.ENV_SPILL_PORT: "COM9"})
         mode = stat.S_IMODE(os.stat(ep).st_mode)
