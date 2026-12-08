@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Live focus & stage readout on the Imaging tab.** The tab now shows live PFS
+  state/status (colour-coded), **PFS offset**, z-drive, XY stage, exposure and
+  acquisition progress, with **drift plots** of z-drive / PFS-offset over a run
+  (time-labelled x-axis, min/max y-labels, and a selectable **time window** —
+  1 / 5 / 15 min / all), plus idle-only manual controls to **engage PFS** and
+  **set the PFS offset**. It polls the MM Core only when idle; while a run owns
+  the Core it
+  shows the acquisition's own cached per-frame readings instead (no contention).
+  The PFS offset (`tag_pfs`) is now also recorded in the per-frame
+  `*_pfs.xlsx` log and probed at connect (it was previously commented out).
+
 - **picasso-workflow analysis-folder export (`PycroFlow.analysis_export`).**
   Generates a `start_workflow.py` + `src_loc.yaml` (matching the format the
   picasso-workflow GUI emits/loads) pointing at an acquired run's per-channel
@@ -23,6 +34,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `overwrite=True`.
 
 ### Fixed
+
+- **Single-FOV acquisitions now engage + settle PFS before recording.**
+  Previously only the multi-position path re-engaged PFS after a stage move; a
+  single-FOV run (``use_positions`` off) never did, so if the MM acquisition
+  engine interrupted continuous focus the movie could record out of focus even
+  though Live looked fine. ``record_movie`` now engages PFS and waits for a
+  healthy status before every acquisition (best-effort; disable with
+  ``imaging.engage_pfs: false``).
 
 - **Starting a run no longer spawns extra PycroFlow GUI instances (frozen
   build).** The live-analysis compute backend spawns worker processes
