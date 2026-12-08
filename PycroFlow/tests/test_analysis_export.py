@@ -135,5 +135,28 @@ class DeriveFromRunTest(unittest.TestCase):
         self.assertIsNone(ax.export_from_run(run))
 
 
+class ServiceExportTest(unittest.TestCase):
+    def test_export_from_last_run_dir(self):
+        import types
+
+        from PycroFlow.services import SystemService
+
+        run = os.path.join(TEST_OUTPUT_DIR, "pw_svc_run")
+        os.makedirs(os.path.join(run, "round1_R1"), exist_ok=True)
+        svc = SystemService()
+        svc.imaging_system = types.SimpleNamespace(config={"save_dir": run})
+        self.assertEqual(svc.run_output_dir(), run)
+        out = svc.export_analysis_folder(overwrite=True)
+        self.assertEqual(out, os.path.join(run, "analysis"))
+        self.assertTrue(os.path.isfile(os.path.join(out, "start_workflow.py")))
+
+    def test_no_imaging_or_dir_returns_none(self):
+        from PycroFlow.services import SystemService
+
+        svc = SystemService()
+        self.assertIsNone(svc.run_output_dir())
+        self.assertIsNone(svc.export_analysis_folder())
+
+
 if __name__ == "__main__":
     unittest.main()
