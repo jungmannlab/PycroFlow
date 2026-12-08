@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Starting a run no longer spawns extra PycroFlow GUI instances (frozen
+  build).** The live-analysis compute backend spawns worker processes
+  (`multiprocessing` 'spawn'); in the PyInstaller one-file build each spawned
+  child re-executes the exe, and without `multiprocessing.freeze_support()` every
+  worker re-ran `main()` and opened a whole new GUI — so several PycroFlow
+  windows appeared when a run started. The frozen launcher now calls
+  `freeze_support()` as its first action, so a spawned child runs its worker and
+  exits instead of launching the GUI. (No-op in a normal/dev launch.)
+
 - **Imaging connect no longer hangs forever on "connecting…".** The connect-time
   self-test acquisition (`test_acquisition`) blocks until Micro-Manager's
   acquisition completes; when MM's acquisition engine or the
