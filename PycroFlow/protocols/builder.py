@@ -852,6 +852,15 @@ class ProtocolBuilder:
                 fluid_wait=True,
                 round=round,
             )
+            # Monitor the reagent top-up injection too, when one is scheduled
+            # (vol_reagent_post set). The monitor is self-contained (fixed-frame
+            # movie + its own signals), so it brackets the plain top-up inject
+            # the same way it brackets a flush. Skipped automatically with the
+            # top-up when vol_reagent_post is unset/zero.
+            if volumes.get("vol_reagent_post"):
+                _maybe_monitor(
+                    f"img-post-{round}", imager, volumes["vol_reagent_post"]
+                )
             self.create_stepset_reagent_post(
                 volumes, res_idcs, wait_after_pickup, imager
             )
