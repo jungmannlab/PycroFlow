@@ -4101,6 +4101,22 @@ class TestImagingTab(unittest.TestCase):
         tab.window_combo.setCurrentIndex(3)  # All
         self.assertIsNone(tab.zdrive_spark._window_s)
 
+    def test_drift_plot_paints_across_edge_cases(self):
+        from PyQt6.QtGui import QPixmap
+        from PycroFlow.gui.widgets.sparkline import DriftPlot
+
+        p = DriftPlot()
+        p.resize(200, 80)
+        p.render(QPixmap(p.size()))  # empty -> "collecting…"
+        p.push(1.0, 0.0)
+        p.render(QPixmap(p.size()))  # single point
+        p.push(1.0, 1.0)
+        p.push(1.0, 2.0)
+        p.render(QPixmap(p.size()))  # flat line (span == 0)
+        p.push(2.0, 3.0)
+        p.push(3.5, 4.0)
+        p.render(QPixmap(p.size()))  # varied -> gridlines + polyline
+
     def test_drift_plot_window_filters_by_time(self):
         from PycroFlow.gui.widgets.sparkline import DriftPlot
 

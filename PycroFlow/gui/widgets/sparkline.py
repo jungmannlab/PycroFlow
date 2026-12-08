@@ -119,10 +119,18 @@ class DriftPlot(QWidget):
         painter.setPen(QPen(self._color, 1))
         painter.drawEllipse(_pt(*pts[-1]), 2.0, 2.0)
 
-        # y-axis labels: max (top), min (bottom)
-        painter.setPen(QPen(QColor("#666666"), 1))
-        painter.drawText(2, int(top + 8), "{:.2f}".format(vmax))
-        painter.drawText(2, int(top + plot_h), "{:.2f}".format(vmin))
+        # y-axis scale: evenly spaced gridlines + value labels (top..bottom).
+        n_ticks = 3 if plot_h < 70 else 5
+        for i in range(n_ticks):
+            frac = i / (n_ticks - 1)  # 0 at top .. 1 at bottom
+            y = top + plot_h * frac
+            value = vmax - frac * (vmax - vmin)
+            painter.setPen(QPen(QColor("#eeeeee"), 1))
+            painter.drawLine(int(left), int(y), int(w - right), int(y))
+            painter.setPen(QPen(QColor("#666666"), 1))
+            # Nudge the top/bottom labels inside the widget so they're not clipped.
+            ty = y + (8 if i == 0 else (0 if i == n_ticks - 1 else 3))
+            painter.drawText(2, int(ty), "{:.2f}".format(value))
 
         # x-axis labels: window start (left) and "now" (right)
         painter.drawText(
