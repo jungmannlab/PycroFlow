@@ -107,6 +107,17 @@ def _selfcheck():
 
 
 def main():
+    # MUST be the very first thing in the frozen entry point. The live-analysis
+    # compute backend spawns worker processes (multiprocessing 'spawn'); in a
+    # PyInstaller one-file build each spawned child re-executes this exe, so
+    # without freeze_support() every worker would re-run main() and open a whole
+    # new PycroFlow GUI — the "several instances appear when a run starts" bug.
+    # freeze_support() makes a spawned child run its worker bootstrap and exit
+    # instead of reaching the GUI launch below; it is a no-op when not frozen.
+    import multiprocessing
+
+    multiprocessing.freeze_support()
+
     home = _user_dir()
     os.makedirs(home, exist_ok=True)
     # Resolve .env (setup_core.env_path), user setups (configs.user_setups_dir)

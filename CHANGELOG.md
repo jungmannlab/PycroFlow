@@ -20,6 +20,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The PFS offset (`tag_pfs`) is now also recorded in the per-frame
   `*_pfs.xlsx` log and probed at connect (it was previously commented out).
 
+- **picasso-workflow analysis-folder export (`PycroFlow.analysis_export`).**
+  Generates a `start_workflow.py` + `src_loc.yaml` (matching the format the
+  picasso-workflow GUI emits/loads) pointing at an acquired run's per-channel
+  movies, so an Exchange-PAINT run is one step from analysis: load the folder in
+  the picasso-workflow GUI, review/edit, run. The single-dataset workflow is
+  `analysis_documentation → load_dataset_movie → picasso_localize →
+  picasso_undrift_rcc → picasso_undrift_aim → save_single_dataset`; the
+  aggregation is `analysis_documentation → load_datasets_to_aggregate →
+  align_channels → save_datasets_aggregated`. Channel tags default to
+  `cell 1_<round>`. `export_from_run(run_dir)` scans a run folder and writes
+  `<run_dir>/analysis/`; re-export never clobbers operator edits unless
+  `overwrite=True`.
+
 ### Fixed
 
 - **Single-FOV acquisitions now engage + settle PFS before recording.**
@@ -29,6 +42,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   though Live looked fine. ``record_movie`` now engages PFS and waits for a
   healthy status before every acquisition (best-effort; disable with
   ``imaging.engage_pfs: false``).
+
+- **Starting a run no longer spawns extra PycroFlow GUI instances (frozen
+  build).** The live-analysis compute backend spawns worker processes
+  (`multiprocessing` 'spawn'); in the PyInstaller one-file build each spawned
+  child re-executes the exe, and without `multiprocessing.freeze_support()` every
+  worker re-ran `main()` and opened a whole new GUI — so several PycroFlow
+  windows appeared when a run started. The frozen launcher now calls
+  `freeze_support()` as its first action, so a spawned child runs its worker and
+  exits instead of launching the GUI. (No-op in a normal/dev launch.)
+
 - **Imaging connect no longer hangs forever on "connecting…".** The connect-time
   self-test acquisition (`test_acquisition`) blocks until Micro-Manager's
   acquisition completes; when MM's acquisition engine or the

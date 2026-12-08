@@ -1611,6 +1611,37 @@ class TestConnectionFlow(unittest.TestCase):
         self.assertIn("Illumination: ✓ connected", text)
         self.assertNotIn("not connected", text)
 
+    def test_auto_export_analysis_on_run_end(self):
+        from unittest.mock import patch
+        from PycroFlow.services import ExperimentState
+        from PycroFlow.gui.main_window import _RUN_LOCK_STATES
+
+        w = self._win()
+        running = next(iter(_RUN_LOCK_STATES))
+        with patch.object(
+            w._system_service,
+            "export_analysis_folder",
+            return_value="/x/analysis",
+        ) as exp:
+            w._on_experiment_state(running, ExperimentState.IDLE)
+        exp.assert_called_once()
+        # Not on run START (idle -> running) — only on end.
+        with patch.object(w._system_service, "export_analysis_folder") as exp2:
+            w._on_experiment_state(ExperimentState.IDLE, running)
+        exp2.assert_not_called()
+
+    def test_tools_menu_has_analysis_export(self):
+        w = self._win()
+        labels = []
+        for a in w.menuBar().actions():
+            menu = a.menu()
+            if menu is not None:
+                labels += [x.text() for x in menu.actions()]
+        self.assertTrue(
+            any("analysis" in t.lower() for t in labels),
+            "Tools menu should expose the analysis-export action",
+        )
+
     def test_fluid_connects_without_a_design(self):
         # Fluid connects from the setup's full reservoir manifold alone — no
         # experiment design required, and no warning.
