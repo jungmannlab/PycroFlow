@@ -110,6 +110,15 @@ class FluidSchematic(QWidget):
         # reservoir id -> QRectF for the MVP-valve layout (reservoir boxes are
         # keyed by id, not by a single channel as in the ibidi grid).
         self._res_rects = {}
+        # Smooth syringe animation: the raw snapshot only carries the pump's
+        # last-COMMANDED target volume, so the barrel jumps per command. We
+        # interpolate a displayed volume from the previous target to the new one
+        # using the within-step inject/pump-out progress fraction, so the piston
+        # moves continuously. Per pump: last target seen, the display value when
+        # that target was set (animation start), and the current display value.
+        self._anim_target = {}
+        self._anim_start = {}
+        self._anim_display = {}
         self.setMinimumSize(520, 300)
         self.setMouseTracking(True)
         self.setSizePolicy(
@@ -130,10 +139,45 @@ class FluidSchematic(QWidget):
         self._res_rects = {}
         self.update()
 
-    def set_state(self, state):
-        """Set the live valve/syringe snapshot (``fluid_state``); repaint."""
+    def set_state(self, state, progress=None):
+        """Set the live valve/syringe snapshot (``fluid_state``); repaint.
+
+        ``progress`` is the within-step inject/pump-out fraction (0..1) from
+        :meth:`ExperimentService.step_progress`; when given, the syringe barrel
+        is drawn at an interpolated volume between the previous and the new
+        commanded target so the piston moves smoothly instead of jumping. When
+        ``None`` the barrel snaps to the commanded volume.
+        """
         self._state = state
+        self._update_syringe_anim(state, progress)
         self.update()
+
+    def _update_syringe_anim(self, state, progress):
+        try:
+            frac = None if progress is None else max(0.0, min(1.0, progress))
+        except (TypeError, ValueError):
+            frac = None
+        for name in ("pump_a", "pump_out"):
+            pump = (state or {}).get(name) if state else None
+            target = (pump or {}).get("volume")
+            if target is None:
+                continue
+            prev = self._anim_target.get(name)
+            if prev is None or abs(target - prev) > 1e-9:
+                # New commanded target -> animate from where we are now.
+                self._anim_start[name] = self._anim_display.get(name, target)
+                self._anim_target[name] = target
+            if frac is None:
+                self._anim_display[name] = target
+            else:
+                start = self._anim_start.get(name, target)
+                self._anim_display[name] = start + frac * (target - start)
+
+    def _display_volume(self, name, snap):
+        """The volume to draw for pump ``name`` (animated when available)."""
+        if name in self._anim_display:
+            return self._anim_display[name]
+        return (snap or {}).get("volume")
 
     def set_reservoir_labels(self, labels):
         """Set ``{id: {name, used}}`` for port names + unused dimming."""
@@ -1073,8 +1117,8 @@ class FluidSchematic(QWidget):
         painter.setPen(QPen(_BODY_EDGE, 1.2))
         painter.drawRoundedRect(barrel, 3, 3)
         cap = snap.get("capacity") if snap else 0
-        vol = snap.get("volume") if snap else 0
-        frac = (vol / cap) if snap and cap else 0.0
+        vol = self._display_volume(name, snap) if snap else 0
+        frac = (vol / cap) if (snap and cap and vol is not None) else 0.0
         frac = max(0.0, min(1.0, frac))
         if frac > 0:
             fh = (barrel.height() - 4) * frac

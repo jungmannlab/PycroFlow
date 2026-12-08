@@ -37,7 +37,7 @@ from PycroFlow.gui.widgets.clean_dialog import CleaningDialog
 
 #: How often (ms) the live schematic re-reads cached valve/syringe state. The
 #: read issues no serial traffic, so this can stay brisk during a run.
-_SCHEMATIC_POLL_MS = 300
+_SCHEMATIC_POLL_MS = 120
 
 _STOP_STYLE = (
     "background-color: #b00000; color: white; font-weight: bold; "
@@ -51,10 +51,19 @@ class FluidTab(QWidget):
     #: status bar. Carries the full, op-prefixed message.
     _op_step = pyqtSignal(str)
 
-    def __init__(self, system_service, on_connect=None, parent=None):
+    def __init__(
+        self,
+        system_service,
+        on_connect=None,
+        fluid_progress=None,
+        parent=None,
+    ):
         super().__init__(parent)
         self._svc = system_service
         self._on_connect = on_connect
+        # Callable -> (elapsed, estimate, label) for the running fluid step, or
+        # None. Drives the smooth syringe animation on the schematic.
+        self._fluid_progress = fluid_progress
         self._busy = False
         self._op_step.connect(self._on_op_step)
         # Manual schematic toggles are blocked while the orchestrator runs.
@@ -466,10 +475,33 @@ class FluidTab(QWidget):
             self.schematic.set_topology(None)
         self._refresh_schematic_state()
 
+    def _fluid_progress_fraction(self):
+        """0..1 progress of the running inject/pump-out, or None.
+
+        Fully defensive: any shape/type problem (no provider, falsy/short
+        tuple, non-numeric or zero estimate) yields None so the schematic falls
+        back to snapping to the commanded volume.
+        """
+        if self._fluid_progress is None:
+            return None
+        try:
+            prog = self._fluid_progress()
+            if not prog:
+                return None
+            elapsed, estimate = float(prog[0]), float(prog[1])
+            if estimate > 0:
+                return max(0.0, min(1.0, elapsed / estimate))
+        except Exception:  # noqa: BLE001 - live display read, never raise
+            return None
+        return None
+
     def _refresh_schematic_state(self):
         """Push the latest cached valve/syringe snapshot to the schematic."""
         try:
-            self.schematic.set_state(self._svc.fluid_state())
+            self.schematic.set_state(
+                self._svc.fluid_state(),
+                progress=self._fluid_progress_fraction(),
+            )
             # Reservoir names + which the design uses (cheap; no serial I/O).
             self.schematic.set_reservoir_labels(
                 self._svc.fluid_reservoir_labels()

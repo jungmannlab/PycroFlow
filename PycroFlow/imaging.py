@@ -59,57 +59,17 @@ from PycroFlow.orchestration import AbstractSystem
 # services.mm_core supersedes PyMgrSingleton — Stage 5's in-process Qt GUI
 # needs a single shared Core that monet can also see. Use the new accessor
 # transparently here so the old singleton stays valid as a fallback.
+from PycroFlow.pfs_status import is_unhealthy as pfs_status_is_unhealthy
 from PycroFlow.services import mm_core as _mm_core
 from PycroFlow.util import (
     ProgressBar,  # PyMgrSingleton kept for back-compat
     PyMgrSingleton,
 )
 
-# Nikon PFS statuses that mean focus is lost or unrecoverable. Comparison is
-# case-insensitive. If the vendor returns a status not in either set we fall
-# back to a substring 'fail' check and emit a WARNING so the new string gets
-# noticed.
-_PFS_BAD_STATUSES = frozenset(
-    s.lower()
-    for s in (
-        "Failed Focus",
-        "Out of Range",
-        "Searching",
-        "No IR Signal",
-        "Defocus",
-    )
-)
-_PFS_OK_STATUSES = frozenset(
-    s.lower()
-    for s in (
-        "Locked in Focus",
-        "Within Range",
-        "Focusing",
-        "Stationary",
-    )
-)
-
-
-def _pfs_is_unhealthy(pfs_status):
-    """Return True iff ``pfs_status`` indicates focus is lost.
-
-    Replaces the previous ``"failed" in pfs_status.lower()`` substring check
-    that misses other bad states. Unknown statuses fall back to the substring
-    rule + WARNING so the situation surfaces in logs.
-    """
-    if not pfs_status:
-        return False
-    s = pfs_status.lower()
-    if s in _PFS_BAD_STATUSES:
-        return True
-    if s in _PFS_OK_STATUSES:
-        return False
-    logger.warning(
-        "PFS returned an unrecognized status {!r}; falling back to "
-        "'fail' substring check. Consider adding it to _PFS_BAD_STATUSES "
-        "or _PFS_OK_STATUSES.".format(pfs_status)
-    )
-    return "fail" in s
+# PFS status classification lives in PycroFlow.pfs_status (the single source of
+# truth, shared with the GUI). Re-exported here under the historical name used
+# by call sites + tests.
+_pfs_is_unhealthy = pfs_status_is_unhealthy
 
 
 # --- results layout: dataset-folder naming + supporting-data routing --------
@@ -120,6 +80,13 @@ def _pfs_is_unhealthy(pfs_status):
 SUPPORTING_DIRNAME = "supporting_data"
 #: Acquisition roles whose movies live under ``supporting_data/``.
 SUPPORTING_ROLES = ("dark", "monitor")
+
+#: Seconds the connect-time self-test acquisition may run before the connect
+#: gives up on it and proceeds anyway (so a stuck MM acquisition engine / broken
+#: ZMQ image stream never leaves imaging hanging on "connecting…"). Overridable
+#: per setup via ``imaging.test_acquisition_timeout_s``; ``0`` skips the
+#: self-test entirely.
+DEFAULT_TEST_ACQ_TIMEOUT_S = 30.0
 #: Default dataset-folder name template (see ``filename_template``).
 DEFAULT_FILENAME_TEMPLATE = "round{round}_{name}"
 
@@ -317,8 +284,13 @@ class ImagingSystem(AbstractSystem):
         self._mm_lock = MmCoreLock()
         self._mm_lock.acquire()
 
+        # Step-by-step connect logging: each line below is the LAST one printed
+        # if that step hangs, so a stuck connect is never ambiguous in the log.
+        logger.debug("imaging connect: acquiring MM Core…")
         self.core = _mm_core.get_core()
+        logger.debug("imaging connect: MM Core ready; acquiring MM Studio…")
         self.studio = _mm_core.get_studio()
+        logger.debug("imaging connect: MM Studio ready.")
 
         self.handler_ref = None
 
@@ -340,6 +312,17 @@ class ImagingSystem(AbstractSystem):
         self.acquiring = False
         self.curr_position = 0
         self.n_positions = 0
+        # Latest focus/stage readings, refreshed from the acquisition's own
+        # per-frame PFS log so the GUI can show live focus info DURING a run
+        # without issuing its own (contending) Core reads. When idle the GUI
+        # calls live_state() to read the Core directly instead.
+        self.last_pfs_state = None
+        self.last_pfs_status = None
+        self.last_pfs_offset = None
+        self.last_zdrive = None
+        # Focus/stage snapshot taken at RUN START (prepare_savedir), so the GUI
+        # can contrast "where the run began" with "now".
+        self.run_start_state = None
         # position_count() cache — one MM query per run (reset when a
         # protocol is assigned), so per-step consumers (timing log, ETA)
         # never repeat the ZMQ round-trip.
@@ -361,12 +344,13 @@ class ImagingSystem(AbstractSystem):
         #     'prop_status': 'PFS Status',
         #     'deltat': 10}
 
+        logger.debug("imaging connect: probing PFS / z-drive state…")
         self.pfs_pars = config["pfs_pars"]
         self.pfs_log = pd.DataFrame(
             {
                 "datetime": [datetime.now()],
                 "frame": [0],
-                # 'pfs': [self.core.get_position(self.pfs_pars['tag_pfs'])],
+                "pfs": [self._read_pfs_offset()],
                 "zdrive": [
                     self.core.get_position(self.pfs_pars["tag_zdrive"])
                 ],
@@ -398,14 +382,163 @@ class ImagingSystem(AbstractSystem):
         self._savedir_ready = False
         self.create_starttime()
 
-        # test whether all is set up correctly
+        # test whether all is set up correctly (bounded — see test_acquisition)
+        logger.debug("imaging connect: running self-test acquisition…")
         self.test_acquisition()
+        logger.debug("imaging connect: self-test acquisition done.")
 
         self.acq_lock = threading.Lock()
         self.acq_pause = threading.Event()
         self.acq_abort = threading.Event()
 
         logger.debug("Imaging system is set up and ready.")
+
+    # -- focus / stage live state ------------------------------------------
+    @staticmethod
+    def _safe(fn):
+        """Call ``fn`` returning its value, or None if the Core read raises."""
+        try:
+            return fn()
+        except Exception:  # noqa: BLE001 - live reads must never raise
+            return None
+
+    def _read_pfs_offset(self):
+        """Current PFS offset (``tag_pfs``), or None if untagged/unreadable."""
+        tag = self.pfs_pars.get("tag_pfs")
+        if not tag:
+            return None
+        return self._safe(lambda: self.core.get_position(tag))
+
+    def _read_pfs_state(self):
+        return self._safe(
+            lambda: self.core.get_property(
+                self.pfs_pars["tag_status"], self.pfs_pars["prop_state"]
+            )
+        )
+
+    def _read_pfs_status(self):
+        return self._safe(
+            lambda: self.core.get_property(
+                self.pfs_pars["tag_status"], self.pfs_pars["prop_status"]
+            )
+        )
+
+    def _read_xy(self):
+        """Current XY stage position as ``(x, y)``, or None."""
+        for getx, gety in (
+            ("get_x_position", "get_y_position"),
+            ("getXPosition", "getYPosition"),
+        ):
+            fx = getattr(self.core, getx, None)
+            fy = getattr(self.core, gety, None)
+            if callable(fx) and callable(fy):
+                xy = self._safe(lambda: (fx(), fy()))
+                if xy is not None:
+                    return xy
+        return None
+
+    def _focus_snapshot(self):
+        """Read the focus/stage fields from the Core (no acq metadata)."""
+        zdrive = self._safe(
+            lambda: self.core.get_position(self.pfs_pars["tag_zdrive"])
+        )
+        return {
+            "pfs_state": self._read_pfs_state(),
+            "pfs_status": self._read_pfs_status(),
+            "pfs_offset": self._read_pfs_offset(),
+            "zdrive": zdrive,
+            "xy": self._read_xy(),
+            "exposure": self._safe(self.core.get_exposure),
+        }
+
+    def _run_meta(self):
+        """Acquisition-progress + run metadata common to both state views."""
+        return {
+            "acquiring": self.acquiring,
+            "curr_frame": self.curr_frame,
+            "curr_n_frames": self.curr_n_frames,
+            "run_start": self.run_start_state,
+            "last_dataset": self.last_dataset_path,
+        }
+
+    def live_state(self):
+        """Snapshot of focus / stage / acquisition state for the GUI.
+
+        Reads the MM Core directly, so the caller MUST NOT invoke this while a
+        run owns the Core (the GUI polls it only when idle; during a run it
+        reads the cached ``last_*`` values the acquisition refreshes instead).
+        Never raises — any unreadable field comes back as ``None``.
+
+        Returns
+        -------
+        dict
+            ``pfs_state`` / ``pfs_status`` / ``pfs_offset`` / ``zdrive`` /
+            ``xy`` / ``exposure`` plus the :meth:`_run_meta` keys
+            (``acquiring`` / ``curr_frame`` / ``curr_n_frames`` / ``run_start``
+            / ``last_dataset``).
+        """
+        snap = self._focus_snapshot()
+        snap.update(self._run_meta())
+        return snap
+
+    def cached_state(self):
+        """Latest focus readings captured during acquisition (no Core reads).
+
+        What the GUI shows DURING a run (when it must not touch the Core): the
+        values the per-frame PFS logger last recorded, plus the run-start
+        snapshot so the operator can see drift from where the run began.
+        """
+        return {
+            "pfs_state": self.last_pfs_state,
+            "pfs_status": self.last_pfs_status,
+            "pfs_offset": self.last_pfs_offset,
+            "zdrive": self.last_zdrive,
+            "xy": None,
+            "exposure": None,
+            **self._run_meta(),
+        }
+
+    def set_pfs_offset(self, offset):
+        """Set the PFS offset (``tag_pfs``). Idle-only; best-effort.
+
+        Returns the newly-read offset, or raises if there is no PFS offset tag
+        or the write fails (the GUI surfaces the error).
+        """
+        tag = self.pfs_pars.get("tag_pfs")
+        if not tag:
+            raise RuntimeError("this setup has no PFS offset tag (tag_pfs)")
+        self.core.set_position(tag, float(offset))
+        return self._read_pfs_offset()
+
+    def engage_pfs(self, timeout_s=5.0, poll_s=0.2):
+        """Turn PFS on and wait (up to ``timeout_s``) until it reports healthy.
+
+        Best-effort: logs and returns ``False`` on timeout / error rather than
+        raising, so an acquisition is never blocked by a flaky PFS. Returns
+        ``True`` once the status is healthy (or there is nothing to engage).
+        """
+        pars = self.pfs_pars
+        if not pars.get("tag_status"):
+            return True
+        try:
+            self.core.set_property(
+                pars["tag_status"], pars["prop_state"], "On"
+            )
+        except Exception as exc:  # noqa: BLE001 - never fail the acquisition
+            logger.warning("could not engage PFS: {!r}".format(exc))
+            return False
+        deadline = time.time() + max(0.0, timeout_s)
+        status = None
+        while time.time() < deadline:
+            status = self._read_pfs_status()
+            if status is not None and not _pfs_is_unhealthy(status):
+                return True
+            time.sleep(poll_s)
+        logger.warning(
+            "PFS did not report a healthy status within {:.1f}s (last: {!r}); "
+            "continuing the acquisition anyway.".format(timeout_s, status)
+        )
+        return False
 
     def prepare_savedir(self, save_dir=None, base_name=None):
         """Resolve + create this run's acquisition folder; return its path.
@@ -446,6 +579,24 @@ class ImagingSystem(AbstractSystem):
         self._supporting_dir = os.path.join(sdir, SUPPORTING_DIRNAME)
         os.makedirs(self._supporting_dir, exist_ok=True)
         self._savedir_ready = True
+        # Snapshot focus/stage at RUN START (before the first acquisition
+        # engages PFS) so the GUI can show what the system was in when the run
+        # began vs. now — making any drift from the Live-view focus obvious.
+        # Best-effort: a snapshot read must never block run-folder creation.
+        try:
+            self.run_start_state = self._focus_snapshot()
+            zs = self.run_start_state
+            logger.info(
+                "imaging run start focus: z-drive={} PFS-offset={} xy={} "
+                "PFS={!r}".format(
+                    zs.get("zdrive"),
+                    zs.get("pfs_offset"),
+                    zs.get("xy"),
+                    zs.get("pfs_status"),
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - snapshot is best-effort
+            logger.debug("run-start focus snapshot skipped ({!r})".format(exc))
         logger.info("imaging run data -> {}".format(sdir))
         return sdir
 
@@ -550,11 +701,8 @@ class ImagingSystem(AbstractSystem):
                 pos = pos_list.get_position(i)
                 logger.debug("moving to position {:d}".format(i))
                 pos.go_to_position(pos, self.core)
-                self.core.set_property(
-                    self.pfs_pars["tag_status"],
-                    self.pfs_pars["prop_state"],
-                    "On",
-                )
+                # record_movie engages + settles PFS after the move, so no
+                # separate set_property("On") is needed here any more.
                 directory, name, pfs_name = targets[i]
                 self.record_movie(
                     directory, name, pfs_name, acquisition_config
@@ -641,6 +789,83 @@ class ImagingSystem(AbstractSystem):
         )
 
     def test_acquisition(self):
+        """Fail-early self-test, bounded by a timeout so connect can't hang.
+
+        Runs a short throwaway acquisition in a watchdog thread. If MM's
+        acquisition engine or the pycromanager<->MM ZMQ image stream is stuck
+        (the acquisition never completes), the ``with Acquisition(...)`` block
+        would otherwise block forever and leave the imaging tab on
+        "connecting…". We bound it: after
+        ``imaging.test_acquisition_timeout_s`` seconds (default
+        :data:`DEFAULT_TEST_ACQ_TIMEOUT_S`) we log a loud warning and let the
+        connect finish anyway. ``0`` skips the self-test entirely.
+        """
+        timeout = self.config.get(
+            "test_acquisition_timeout_s", DEFAULT_TEST_ACQ_TIMEOUT_S
+        )
+        try:
+            timeout = float(timeout)
+        except (TypeError, ValueError):
+            timeout = DEFAULT_TEST_ACQ_TIMEOUT_S
+        if timeout <= 0:
+            logger.info(
+                "imaging self-test acquisition skipped "
+                "(imaging.test_acquisition_timeout_s <= 0)."
+            )
+            return
+
+        result = {"streamed": None, "error": None}
+
+        def _worker():
+            try:
+                result["streamed"] = self._run_test_acquisition()
+            except BaseException as exc:  # reported back on the caller thread
+                result["error"] = exc
+
+        worker = threading.Thread(
+            target=_worker, name="pycroflow-test-acq", daemon=True
+        )
+        worker.start()
+        worker.join(timeout)
+        if worker.is_alive():
+            logger.warning(
+                "imaging self-test acquisition did not finish within {:.0f}s — "
+                "connecting anyway. MM's acquisition engine or the "
+                "pycromanager<->MM ZMQ image stream is likely stuck; real runs "
+                "and the Live preview may show NO images even though the "
+                "connection and MM's own native Live work. Align the MM 2.0 "
+                "nightly with pycromanager 1.0, or set "
+                "imaging.test_acquisition_timeout_s (0 skips this "
+                "self-test).".format(timeout)
+            )
+            return
+        if result["error"] is not None:
+            raise result["error"]
+
+        if result["streamed"] == 0:
+            logger.error(
+                "test acquisition completed but 0/10 frames reached the "
+                "pycromanager (Python) client. The MM connection and MM's own "
+                "native Live can still work in this state — this is the "
+                "signature of a pycromanager 1.0 <-> Micro-Manager nightly "
+                "version mismatch or a blocked ZMQ image stream. Until it is "
+                "resolved, both orchestrated runs and the Live preview will "
+                "show NO images even though fluidics run normally. Align the "
+                "MM 2.0 nightly with pycromanager 1.0 (see the Acquisition "
+                "import note in imaging.py)."
+            )
+        else:
+            logger.info(
+                "test acquisition streamed {}/10 frames to the Python "
+                "client.".format(result["streamed"])
+            )
+
+    def _run_test_acquisition(self):
+        """Run the throwaway self-test acquisition; return frames streamed.
+
+        Separated from :meth:`test_acquisition` so the latter can run it under a
+        watchdog timeout. Blocks until the acquisition completes (or hangs).
+        """
         # test the possibility to acquire (fail early)
         if self.studio.live().is_live_mode_on():
             self.studio.live().set_live_mode_on(False)
@@ -679,23 +904,7 @@ class ImagingSystem(AbstractSystem):
                 acq.acquire(events)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
-        if streamed["n"] == 0:
-            logger.error(
-                "test acquisition completed but 0/10 frames reached the "
-                "pycromanager (Python) client. The MM connection and MM's own "
-                "native Live can still work in this state — this is the "
-                "signature of a pycromanager 1.0 <-> Micro-Manager nightly "
-                "version mismatch or a blocked ZMQ image stream. Until it is "
-                "resolved, both orchestrated runs and the Live preview will "
-                "show NO images even though fluidics run normally. Align the "
-                "MM 2.0 nightly with pycromanager 1.0 (see the Acquisition "
-                "import note in imaging.py)."
-            )
-        else:
-            logger.info(
-                "test acquisition streamed {}/10 frames to the Python "
-                "client.".format(streamed["n"])
-            )
+        return streamed["n"]
 
     def record_movie(self, acq_dir, acq_name, pfs_name, acquisition_config):
         """Record a movie via pycromanager.
@@ -733,6 +942,13 @@ class ImagingSystem(AbstractSystem):
         self.is_out_of_focus = False
 
         self.core.set_exposure(t_exp)
+        # Engage + settle PFS before EVERY acquisition (not just the
+        # multi-position path): the MM acquisition engine can interrupt
+        # continuous focus, and a single-FOV run previously never re-engaged
+        # it, so the movie could record out of focus even though Live looked
+        # fine. Best-effort + configurable (imaging.engage_pfs: false to skip).
+        if self.config.get("engage_pfs", True):
+            self.engage_pfs()
         self.studio.get_application().refresh_gui()
         if self.protocol["parameters"].get("show_progress"):
             self.probar = ProgressBar("Acquisition", n_frames)
@@ -888,16 +1104,22 @@ class ImagingSystem(AbstractSystem):
                 pfs_status = self.core.get_property(
                     self.pfs_pars["tag_status"], self.pfs_pars["prop_status"]
                 )
+                pfs_offset = self._read_pfs_offset()
+                zdrive = self.core.get_position(self.pfs_pars["tag_zdrive"])
                 self.pfs_log.loc[int(self.curr_frame / 100)] = {
                     "datetime": datetime.now(),
                     "frame": self.curr_frame,
-                    # 'pfs': self.core.get_position(self.pfs_pars['tag_pfs']),
-                    "zdrive": self.core.get_position(
-                        self.pfs_pars["tag_zdrive"]
-                    ),
+                    "pfs": pfs_offset,
+                    "zdrive": zdrive,
                     "state": pfs_state,
                     "status": pfs_status,
                 }
+                # Expose the latest readings so the GUI can show live focus
+                # info during the run without its own (contending) Core reads.
+                self.last_pfs_state = pfs_state
+                self.last_pfs_status = pfs_status
+                self.last_pfs_offset = pfs_offset
+                self.last_zdrive = zdrive
             except Exception as exc:  # noqa: BLE001 - must never kill the MDA
                 logger.error(
                     "PFS logging raised on frame {} ({!r}); continuing the "

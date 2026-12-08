@@ -779,6 +779,9 @@ class ProtocolBuilder:
             )
             # No reagent top-up here: the initial imager is already in the
             # sample and need not be a reservoir (so it is never injected).
+            # Monitor the initial imager's wash-out flush too (it was the one
+            # flush leg with no concurrent monitor movie).
+            _maybe_monitor(f"img-{round}", imager, volumes["vol_wash"])
             self.create_stepset_flush(
                 volumes,
                 res_idcs,
@@ -849,6 +852,15 @@ class ProtocolBuilder:
                 fluid_wait=True,
                 round=round,
             )
+            # Monitor the reagent top-up injection too, when one is scheduled
+            # (vol_reagent_post set). The monitor is self-contained (fixed-frame
+            # movie + its own signals), so it brackets the plain top-up inject
+            # the same way it brackets a flush. Skipped automatically with the
+            # top-up when vol_reagent_post is unset/zero.
+            if volumes.get("vol_reagent_post"):
+                _maybe_monitor(
+                    f"img-post-{round}", imager, volumes["vol_reagent_post"]
+                )
             self.create_stepset_reagent_post(
                 volumes, res_idcs, wait_after_pickup, imager
             )

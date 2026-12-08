@@ -1611,6 +1611,37 @@ class TestConnectionFlow(unittest.TestCase):
         self.assertIn("Illumination: ✓ connected", text)
         self.assertNotIn("not connected", text)
 
+    def test_auto_export_analysis_on_run_end(self):
+        from unittest.mock import patch
+        from PycroFlow.services import ExperimentState
+        from PycroFlow.gui.main_window import _RUN_LOCK_STATES
+
+        w = self._win()
+        running = next(iter(_RUN_LOCK_STATES))
+        with patch.object(
+            w._system_service,
+            "export_analysis_folder",
+            return_value="/x/analysis",
+        ) as exp:
+            w._on_experiment_state(running, ExperimentState.IDLE)
+        exp.assert_called_once()
+        # Not on run START (idle -> running) — only on end.
+        with patch.object(w._system_service, "export_analysis_folder") as exp2:
+            w._on_experiment_state(ExperimentState.IDLE, running)
+        exp2.assert_not_called()
+
+    def test_tools_menu_has_analysis_export(self):
+        w = self._win()
+        labels = []
+        for a in w.menuBar().actions():
+            menu = a.menu()
+            if menu is not None:
+                labels += [x.text() for x in menu.actions()]
+        self.assertTrue(
+            any("analysis" in t.lower() for t in labels),
+            "Tools menu should expose the analysis-export action",
+        )
+
     def test_fluid_connects_without_a_design(self):
         # Fluid connects from the setup's full reservoir manifold alone — no
         # experiment design required, and no warning.
@@ -2963,6 +2994,43 @@ class TestFluidSchematic(unittest.TestCase):
         self.assertEqual(cell(7, 6, 4), (0, 2))  # above port 1, row start
         self.assertEqual(cell(12, 6, 4), (5, 2))  # end of the second row
 
+    def test_syringe_interpolates_toward_target_with_progress(self):
+        from PycroFlow.gui.widgets.fluid_schematic import FluidSchematic
+
+        w = FluidSchematic()
+        pa = lambda v: {  # noqa: E731
+            "pump_a": {"valve": "in", "volume": v, "capacity": 500.0}
+        }
+        # Baseline target 0 (no progress -> snaps).
+        w.set_state(pa(0.0))
+        self.assertEqual(w._display_volume("pump_a", {"volume": 0.0}), 0.0)
+        # New target 400 at 50% progress -> halfway (0 -> 200).
+        w.set_state(pa(400.0), progress=0.5)
+        self.assertAlmostEqual(
+            w._display_volume("pump_a", {"volume": 400.0}), 200.0
+        )
+        # Same target at 100% progress -> reaches the target.
+        w.set_state(pa(400.0), progress=1.0)
+        self.assertAlmostEqual(
+            w._display_volume("pump_a", {"volume": 400.0}), 400.0
+        )
+        # A fresh target with no progress snaps to it.
+        w.set_state(pa(100.0))
+        self.assertEqual(w._display_volume("pump_a", {"volume": 100.0}), 100.0)
+
+    def test_fluid_tab_progress_fraction(self):
+        from PycroFlow.gui.tabs.fluid_tab import FluidTab
+        from PycroFlow.services import SystemService
+
+        svc = SystemService()
+        # (elapsed, estimate, label) -> fraction; None when no/garbage progress.
+        tab = FluidTab(svc, fluid_progress=lambda: (3.0, 6.0, "inject R1"))
+        self.assertAlmostEqual(tab._fluid_progress_fraction(), 0.5)
+        tab._fluid_progress = lambda: None
+        self.assertIsNone(tab._fluid_progress_fraction())
+        tab._fluid_progress = lambda: (5.0, 0.0, "x")  # zero estimate
+        self.assertIsNone(tab._fluid_progress_fraction())
+
     def test_renders_topology_and_live_state_without_error(self):
         from PyQt6.QtGui import QPixmap
         from PycroFlow.services import SystemService
@@ -3990,3 +4058,187 @@ class TestDoctorTab(unittest.TestCase):
 
         tab = DoctorTab(self._Sys(None), None)
         tab.refresh()  # must not raise or trigger I/O
+
+
+class _FakeImagingSvc:
+    """Minimal SystemService surface for the Imaging tab live readout."""
+
+    def __init__(self, state=None, connected=True):
+        self.imaging_system = object() if connected else None
+        self._state = state or {}
+        self.allow_hardware_calls = []
+        self.engaged = False
+        self.offset_set = None
+
+    def imaging_live_state(self, allow_hardware=True):
+        self.allow_hardware_calls.append(allow_hardware)
+        return self._state
+
+    def imaging_engage_pfs(self):
+        self.engaged = True
+
+    def imaging_set_pfs_offset(self, offset):
+        self.offset_set = offset
+
+
+@unittest.skipUnless(_HAVE_PYQT6, "PyQt6 not installed")
+class TestImagingTab(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        from PyQt6.QtWidgets import QApplication
+
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        from PycroFlow.gui.widgets import worker
+
+        worker.set_synchronous(True)
+
+    def tearDown(self):
+        from PycroFlow.gui.widgets import worker
+
+        worker.set_synchronous(False)
+
+    def _tab(self, **kw):
+        from PycroFlow.gui.tabs.imaging_tab import ImagingTab
+
+        return ImagingTab(**kw)
+
+    def test_apply_state_renders_focus_fields(self):
+        svc = _FakeImagingSvc()
+        tab = self._tab(system_service=svc)
+        tab._apply_state(
+            {
+                "pfs_status": "Locked in Focus",
+                "pfs_state": "On",
+                "pfs_offset": 12.0,
+                "zdrive": 100.5,
+                "xy": (1.0, 2.0),
+                "exposure": 100.0,
+                "acquiring": False,
+            }
+        )
+        self.assertIn("Locked in Focus", tab.pfs_label.text())
+        self.assertIn("12.00", tab.offset_label.text())
+        self.assertIn("100.50", tab.zdrive_label.text())
+        self.assertIn("1.0, 2.0", tab.xy_label.text())
+        self.assertIn("100.00", tab.exposure_label.text())
+        self.assertEqual(tab.acq_label.text(), "idle")
+
+    def test_run_start_baseline_and_delta_shown(self):
+        # The run-start snapshot + the live delta make drift from Live obvious.
+        svc = _FakeImagingSvc()
+        tab = self._tab(system_service=svc)
+        tab._apply_state(
+            {
+                "zdrive": 100.5,
+                "pfs_offset": 12.0,
+                "xy": (1.0, 2.0),
+                "acquiring": False,
+                "run_start": {
+                    "zdrive": 100.0,
+                    "pfs_offset": 11.5,
+                    "xy": (1.0, 2.0),
+                    "pfs_status": "Locked in Focus",
+                },
+            }
+        )
+        self.assertIn("start 100.00", tab.zdrive_label.text())
+        self.assertIn("Δ+0.50", tab.zdrive_label.text())
+        self.assertIn("start 11.50", tab.offset_label.text())
+        self.assertIn("z-drive 100.00", tab.runstart_label.text())
+
+    def test_pfs_colour_uses_shared_backend_classification(self):
+        # "Within Range" / "Out of Range" are backend statuses the tab's old
+        # private set didn't know; via the shared pfs_status module they now
+        # colour correctly (green / red), never silently amber.
+        svc = _FakeImagingSvc()
+        tab = self._tab(system_service=svc)
+        tab._apply_state({"pfs_status": "Within Range", "acquiring": False})
+        self.assertIn("2e7d32", tab.pfs_label.styleSheet())  # green
+        tab._apply_state({"pfs_status": "Out of Range", "acquiring": False})
+        self.assertIn("c62828", tab.pfs_label.styleSheet())  # red
+
+    def test_drift_window_combo_sets_plot_window(self):
+        svc = _FakeImagingSvc()
+        tab = self._tab(system_service=svc)
+        tab.window_combo.setCurrentIndex(0)  # 1 min
+        self.assertEqual(tab.zdrive_spark._window_s, 60)
+        self.assertEqual(tab.offset_spark._window_s, 60)
+        tab.window_combo.setCurrentIndex(3)  # All
+        self.assertIsNone(tab.zdrive_spark._window_s)
+
+    def test_drift_plot_paints_across_edge_cases(self):
+        from PyQt6.QtGui import QPixmap
+        from PycroFlow.gui.widgets.sparkline import DriftPlot
+
+        p = DriftPlot()
+        p.resize(200, 80)
+        p.render(QPixmap(p.size()))  # empty -> "collecting…"
+        p.push(1.0, 0.0)
+        p.render(QPixmap(p.size()))  # single point
+        p.push(1.0, 1.0)
+        p.push(1.0, 2.0)
+        p.render(QPixmap(p.size()))  # flat line (span == 0)
+        p.push(2.0, 3.0)
+        p.push(3.5, 4.0)
+        p.render(QPixmap(p.size()))  # varied -> gridlines + polyline
+
+    def test_drift_plot_window_filters_by_time(self):
+        from PycroFlow.gui.widgets.sparkline import DriftPlot
+
+        p = DriftPlot()
+        for i in range(10):
+            p.push(float(i), float(i))  # value=i at t=i (0..9)
+        p.set_window(3)  # last 3 s → t >= 6
+        visible, t_now = p._visible()
+        self.assertEqual(t_now, 9.0)
+        self.assertTrue(all(t >= 6.0 for t, _ in visible))
+        p.set_window(None)  # all
+        self.assertEqual(len(p._visible()[0]), 10)
+
+    def test_acquiring_label_shows_frame_count(self):
+        svc = _FakeImagingSvc()
+        tab = self._tab(system_service=svc)
+        tab._apply_state(
+            {"acquiring": True, "curr_frame": 5, "curr_n_frames": 10}
+        )
+        self.assertIn("5/10", tab.acq_label.text())
+
+    def test_poll_reads_cached_during_a_run(self):
+        # While a run owns the Core, the tab must NOT read hardware directly.
+        svc = _FakeImagingSvc(state={"acquiring": True})
+        tab = self._tab(system_service=svc, run_active=lambda: True)
+        tab._poll()
+        self.assertEqual(svc.allow_hardware_calls[-1], False)
+
+    def test_poll_reads_hardware_when_idle(self):
+        svc = _FakeImagingSvc(state={"acquiring": False})
+        tab = self._tab(system_service=svc, run_active=lambda: False)
+        tab._poll()
+        self.assertEqual(svc.allow_hardware_calls[-1], True)
+
+    def test_manual_controls_disabled_when_disconnected(self):
+        tab = self._tab(system_service=_FakeImagingSvc(connected=False))
+        self.assertFalse(tab.engage_btn.isEnabled())
+        self.assertFalse(tab.set_offset_btn.isEnabled())
+
+    def test_manual_controls_disabled_during_run(self):
+        tab = self._tab(
+            system_service=_FakeImagingSvc(), run_active=lambda: True
+        )
+        self.assertFalse(tab.engage_btn.isEnabled())
+
+    def test_engage_and_set_offset_delegate_and_refresh(self):
+        svc = _FakeImagingSvc()
+        tab = self._tab(system_service=svc)
+        tab._on_engage_clicked()
+        self.assertTrue(svc.engaged)
+        # The done-callback re-polls, so the display is refreshed afterwards.
+        self.assertGreater(len(svc.allow_hardware_calls), 0)
+        before = len(svc.allow_hardware_calls)
+        tab.offset_spin.setValue(42.0)
+        tab._on_set_offset_clicked()
+        self.assertEqual(svc.offset_set, 42.0)
+        self.assertGreater(len(svc.allow_hardware_calls), before)

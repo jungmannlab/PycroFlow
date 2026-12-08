@@ -7,6 +7,79 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.11] - 2026-12-08
+
+### Changed
+
+- **The Fluid tab's live schematic animates the syringe smoothly.** It read only
+  the pump's last-commanded target volume, so the barrel jumped step-wise per
+  command. The barrel now interpolates toward the target using the within-step
+  inject/pump-out progress fraction (`ExperimentService.step_progress`), and the
+  poll interval dropped to 120 ms — so the piston moves continuously during a
+  run. Display-only (no serial traffic, no hardware change).
+
+### Added
+
+- **Live focus & stage readout on the Imaging tab.** The tab now shows live PFS
+  state/status (colour-coded), **PFS offset**, z-drive, XY stage, exposure and
+  acquisition progress, with **drift plots** of z-drive / PFS-offset over a run
+  (time-labelled x-axis, min/max y-labels, and a selectable **time window** —
+  1 / 5 / 15 min / all), plus idle-only manual controls to **engage PFS** and
+  **set the PFS offset**. It polls the MM Core only when idle; while a run owns
+  the Core it
+  shows the acquisition's own cached per-frame readings instead (no contention).
+  The PFS offset (`tag_pfs`) is now also recorded in the per-frame
+  `*_pfs.xlsx` log and probed at connect (it was previously commented out).
+
+- **picasso-workflow analysis-folder export (`PycroFlow.analysis_export`).**
+  Generates a `start_workflow.py` + `src_loc.yaml` (matching the format the
+  picasso-workflow GUI emits/loads) pointing at an acquired run's per-channel
+  movies, so an Exchange-PAINT run is one step from analysis: load the folder in
+  the picasso-workflow GUI, review/edit, run. The single-dataset workflow is
+  `analysis_documentation → load_dataset_movie → picasso_localize →
+  picasso_undrift_rcc → picasso_undrift_aim → save_single_dataset`; the
+  aggregation is `analysis_documentation → load_datasets_to_aggregate →
+  align_channels → save_datasets_aggregated`. Channel tags default to
+  `cell 1_<round>`. `export_from_run(run_dir)` scans a run folder and writes
+  `<run_dir>/analysis/`; re-export never clobbers operator edits unless
+  `overwrite=True`.
+
+### Fixed
+
+- **More complete fluid monitoring.** With `monitor_fluid` on, two previously
+  unmonitored fluid legs now get a concurrent wash-monitor movie: the **initial
+  imager's wash-out** (the flush before the first exchange) and the **reagent
+  top-up** injection (`vol_reagent_post`, when scheduled). The final round still
+  does no wash, so nothing is added there. All gated by `monitor_fluid`, so
+  default protocol snapshots are unchanged.
+- **Single-FOV acquisitions now engage + settle PFS before recording.**
+  Previously only the multi-position path re-engaged PFS after a stage move; a
+  single-FOV run (``use_positions`` off) never did, so if the MM acquisition
+  engine interrupted continuous focus the movie could record out of focus even
+  though Live looked fine. ``record_movie`` now engages PFS and waits for a
+  healthy status before every acquisition (best-effort; disable with
+  ``imaging.engage_pfs: false``).
+
+- **Starting a run no longer spawns extra PycroFlow GUI instances (frozen
+  build).** The live-analysis compute backend spawns worker processes
+  (`multiprocessing` 'spawn'); in the PyInstaller one-file build each spawned
+  child re-executes the exe, and without `multiprocessing.freeze_support()` every
+  worker re-ran `main()` and opened a whole new GUI — so several PycroFlow
+  windows appeared when a run started. The frozen launcher now calls
+  `freeze_support()` as its first action, so a spawned child runs its worker and
+  exits instead of launching the GUI. (No-op in a normal/dev launch.)
+
+- **Imaging connect no longer hangs forever on "connecting…".** The connect-time
+  self-test acquisition (`test_acquisition`) blocks until Micro-Manager's
+  acquisition completes; when MM's acquisition engine or the
+  pycromanager↔MM ZMQ image stream is stuck (e.g. a pycromanager-1.0 ↔
+  MM-nightly mismatch), it never returns, so imaging sat on "connecting…"
+  indefinitely. The self-test now runs under a watchdog **timeout** (default
+  30 s, set `imaging.test_acquisition_timeout_s` per setup; `0` skips it): on
+  timeout it logs a loud warning and lets the connect finish. Added
+  step-by-step connect logging (`acquiring MM Core… / Studio… / probing PFS… /
+  running self-test…`) so a stuck connect's location is unambiguous in the log.
+
 ## [0.3.10] - 2026-12-07
 
 ### Fixed

@@ -384,7 +384,12 @@ class TestOptionalDarkframes(unittest.TestCase):
         return [e["$type"] for e in protocol["fluid"]["protocol_entries"]]
 
     @staticmethod
-    def _monitor_protocol(monitor_t_exp=None, margin=2.0):
+    def _monitor_protocol(
+        monitor_t_exp=None,
+        margin=2.0,
+        initial_imager=None,
+        vol_reagent_post=None,
+    ):
         from PycroFlow.schemas import validate_experiment_design
 
         experiment = {
@@ -394,20 +399,25 @@ class TestOptionalDarkframes(unittest.TestCase):
             "monitor_fluid": True,
             "monitor_margin_s": margin,
         }
+        if initial_imager is not None:
+            experiment["initial_imager"] = initial_imager
         if monitor_t_exp is not None:
             experiment["monitor_t_exp"] = monitor_t_exp
+        settings = {
+            "vol_wash": 200.0,
+            "vol_reagent": 100.0,
+            "reservoir_names": {2: "Buffer", 3: "I1", 4: "I2"},
+            "special_names": {},
+            "experiment": experiment,
+        }
+        if vol_reagent_post is not None:
+            settings["vol_reagent_post"] = vol_reagent_post
         design = {
             "base_name": "x",
             "save_dir": TEST_OUTPUT_DIR,
             "fluid": {
                 "parameters": {"max_velocity": 200.0},
-                "settings": {
-                    "vol_wash": 200.0,
-                    "vol_reagent": 100.0,
-                    "reservoir_names": {2: "Buffer", 3: "I1", 4: "I2"},
-                    "special_names": {},
-                    "experiment": experiment,
-                },
+                "settings": settings,
             },
             "img": {"settings": {"t_exp": 100.0, "frames": 10}},
             "illu": {"settings": {"laser": 560, "power_acq": 35.0}},
@@ -435,6 +445,48 @@ class TestOptionalDarkframes(unittest.TestCase):
         for e in darks:
             self.assertIsInstance(e.get("round"), int)
             self.assertIn(e.get("target"), ("I1", "I2"))
+
+    def test_monitor_covers_initial_imager_wash(self):
+        # With an initial imager, its wash-out flush is also monitored (it was
+        # the one flush leg with no concurrent monitor movie), and the sequence
+        # stays runnable (paired signals).
+        from PycroFlow.schemas import check_runnable
+
+        with_initial = self._monitor_protocol(initial_imager="I1")
+        without = self._monitor_protocol()
+        n_with = sum(
+            1
+            for e in with_initial["img"]["protocol_entries"]
+            if e.get("monitoring")
+        )
+        n_without = sum(
+            1
+            for e in without["img"]["protocol_entries"]
+            if e.get("monitoring")
+        )
+        self.assertEqual(n_with, n_without + 1)
+        self.assertEqual(check_runnable(with_initial), [])
+
+    def test_monitor_covers_reagent_post_topup(self):
+        # When a reagent top-up is scheduled (vol_reagent_post set), it gets a
+        # concurrent monitor movie too; with no top-up there is nothing extra.
+        from PycroFlow.schemas import check_runnable
+
+        with_post = self._monitor_protocol(vol_reagent_post=20.0)
+        without = self._monitor_protocol()
+        n_with = sum(
+            1
+            for e in with_post["img"]["protocol_entries"]
+            if e.get("monitoring")
+        )
+        n_without = sum(
+            1
+            for e in without["img"]["protocol_entries"]
+            if e.get("monitoring")
+        )
+        # One top-up monitor per imager round (2 imagers).
+        self.assertEqual(n_with, n_without + 2)
+        self.assertEqual(check_runnable(with_post), [])
 
     def test_monitor_acquisitions_tagged_role_monitor(self):
         proto = self._monitor_protocol()

@@ -201,6 +201,11 @@ class PycroFlowMainWindow(QMainWindow):
     # --- Help menu ----------------------------------------------------
 
     def _build_menu(self):
+        tools_menu = self.menuBar().addMenu("&Tools")
+        act_export = QAction("Export picasso-workflow analysis folder…", self)
+        act_export.triggered.connect(self._on_export_analysis)
+        tools_menu.addAction(act_export)
+
         help_menu = self.menuBar().addMenu("&Help")
         act_update = QAction("Check for Updates…", self)
         act_update.triggered.connect(self._check_for_updates)
@@ -212,6 +217,58 @@ class PycroFlowMainWindow(QMainWindow):
         act_about = QAction("About PycroFlow", self)
         act_about.triggered.connect(self._show_about)
         help_menu.addAction(act_about)
+
+    def _on_export_analysis(self):
+        """Tools-menu action: write a picasso-workflow analysis/ folder.
+
+        Lets the operator pick any run folder (defaults to the last run's) and
+        export for it — covering re-export and older runs. Prompts before
+        overwriting an existing (possibly edited) ``start_workflow.py``.
+        """
+        import os
+
+        from PyQt6.QtWidgets import QFileDialog
+
+        default = self._system_service.run_output_dir() or ""
+        chosen = QFileDialog.getExistingDirectory(
+            self,
+            "Select a run folder to export a picasso-workflow analysis for",
+            default,
+        )
+        if not chosen:
+            return
+        overwrite = False
+        wf = os.path.join(chosen, "analysis", "start_workflow.py")
+        if os.path.exists(wf):
+            reply = QMessageBox.question(
+                self,
+                "Export analysis folder",
+                "An analysis/start_workflow.py already exists here.\n\n"
+                "Overwrite it? (Your edits will be lost.)",
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+            overwrite = True
+        try:
+            out = self._system_service.export_analysis_folder(
+                run_dir=chosen, aggregate=True, overwrite=overwrite
+            )
+        except Exception as exc:  # noqa: BLE001 - surfaced to the operator
+            QMessageBox.critical(self, "Export failed", "{!r}".format(exc))
+            return
+        if out:
+            self._message_with_links(
+                "Analysis folder exported",
+                "Wrote a picasso-workflow analysis folder:<br><br>"
+                "<code>{}</code><br><br>Load this folder in the "
+                "picasso-workflow GUI to review and run.".format(out),
+            )
+        else:
+            QMessageBox.warning(
+                self,
+                "Nothing to export",
+                "No acquisition datasets found in:\n\n{}".format(chosen),
+            )
 
     def _message_with_links(self, title, html, icon=None):
         """A rich-text QMessageBox whose ``<a href>`` links open in a browser.
@@ -332,10 +389,15 @@ class PycroFlowMainWindow(QMainWindow):
         self.fluid_tab = FluidTab(
             self._system_service,
             on_connect=lambda: self._connect_system("fluid"),
+            fluid_progress=lambda: self._experiment_service.step_progress().get(
+                "fluid"
+            ),
         )
         self.imaging_tab = ImagingTab(
             self._system_service,
             on_connect=lambda: self._connect_system("imaging"),
+            run_active=lambda: self._experiment_service.state
+            in _RUN_LOCK_STATES,
         )
         self.webcams_tab = WebcamsTab(
             self._system_service, on_config_changed=self._attach_monitoring
@@ -474,6 +536,31 @@ class PycroFlowMainWindow(QMainWindow):
         self._lock_hardware(new in _RUN_LOCK_STATES)
         self._sync_live_tab(new)
         self._handle_replay_recording(old, new)
+        self._auto_export_analysis(old, new)
+
+    def _auto_export_analysis(self, old, new):
+        """On run end, drop a picasso-workflow analysis/ folder for the run.
+
+        Best-effort + non-clobbering (operator edits survive a re-run); any
+        failure is logged, never surfaced, so it can't disrupt run teardown.
+        """
+        ended = old in _RUN_LOCK_STATES and new not in _RUN_LOCK_STATES
+        if not ended:
+            return
+        try:
+            out = self._system_service.export_analysis_folder(
+                aggregate=True, overwrite=False
+            )
+            if out:
+                logger.info(
+                    "picasso-workflow analysis folder written -> {}".format(
+                        out
+                    )
+                )
+        except Exception as exc:  # noqa: BLE001 - never disrupt run teardown
+            logger.warning(
+                "analysis export at run end failed: {!r}".format(exc)
+            )
 
     # --- post-run replay recording ------------------------------------
 

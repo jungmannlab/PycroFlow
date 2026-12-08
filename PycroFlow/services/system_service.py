@@ -311,6 +311,90 @@ class SystemService:
             )
         return self.imaging_system
 
+    # -- imaging focus / stage live readout --------------------------------
+    def imaging_live_state(self, allow_hardware=True):
+        """Return the imaging system's focus/stage snapshot, or None.
+
+        ``allow_hardware`` reads the MM Core directly (idle polling); pass
+        ``False`` while a run owns the Core to return the acquisition's cached
+        readings instead (``cached_state``). Never raises — an emulated or
+        minimal imaging system that lacks the methods yields ``None``.
+        """
+        img = self.imaging_system
+        if img is None:
+            return None
+        meth = "live_state" if allow_hardware else "cached_state"
+        fn = getattr(img, meth, None)
+        if not callable(fn):
+            return None
+        try:
+            return fn()
+        except Exception:  # pragma: no cover - defensive
+            return None
+
+    def imaging_engage_pfs(self):
+        """Engage + settle PFS on the imaging system (idle-only). No-op if N/A."""
+        img = self.imaging_system
+        fn = getattr(img, "engage_pfs", None)
+        if callable(fn):
+            return fn()
+        return None
+
+    def imaging_set_pfs_offset(self, offset):
+        """Set the PFS offset on the imaging system (idle-only)."""
+        img = self.imaging_system
+        fn = getattr(img, "set_pfs_offset", None)
+        if not callable(fn):
+            raise RuntimeError("imaging system has no settable PFS offset")
+        return fn(offset)
+
+    # -- picasso-workflow analysis export ----------------------------------
+    def run_output_dir(self):
+        """The imaging system's resolved run output folder, or None.
+
+        After a run, ``prepare_savedir`` stores the resolved run folder on
+        ``imaging_system.config['save_dir']``; this returns it so the GUI can
+        offer to export an analysis folder for the just-finished run.
+        """
+        cfg = getattr(self.imaging_system, "config", None)
+        if isinstance(cfg, dict):
+            return cfg.get("save_dir")
+        return None
+
+    def export_analysis_folder(
+        self, run_dir=None, aggregate=True, overwrite=False
+    ):
+        """Write a picasso-workflow ``analysis/`` folder for a run.
+
+        Parameters
+        ----------
+        run_dir : str, optional
+            Run folder to export for; defaults to :meth:`run_output_dir`.
+        aggregate : bool, default True
+            Emit an aggregation workflow (single-dataset per channel + the
+            across-channel aggregation).
+        overwrite : bool, default False
+            Replace an existing ``start_workflow.py`` (operator edits are kept
+            otherwise).
+
+        Returns
+        -------
+        str or None
+            The analysis folder path, or ``None`` when there is no run folder /
+            no acquired datasets.
+        """
+        import os
+
+        from PycroFlow import analysis_export
+
+        if run_dir is None:
+            run_dir = self.run_output_dir()
+        if not run_dir or not os.path.isdir(run_dir):
+            return None
+        return analysis_export.export_from_run(
+            run_dir, aggregate=aggregate, overwrite=overwrite
+        )
+
     def connect_illumination(self):
         """Build the illumination system.
 
