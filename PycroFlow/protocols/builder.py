@@ -779,6 +779,9 @@ class ProtocolBuilder:
             )
             # No reagent top-up here: the initial imager is already in the
             # sample and need not be a reservoir (so it is never injected).
+            # Monitor the initial imager's wash-out flush too (it was the one
+            # flush leg with no concurrent monitor movie).
+            _maybe_monitor(f"img-{round}", imager, volumes["vol_wash"])
             self.create_stepset_flush(
                 volumes,
                 res_idcs,

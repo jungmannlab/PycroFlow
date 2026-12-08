@@ -44,6 +44,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Fluid monitoring now also covers the initial imager's wash-out flush.** With
+  `monitor_fluid` on, every flush leg got a concurrent wash-monitor movie except
+  the initial imager's wash-out (the one before the first exchange) — now it does
+  too. (More complete flush-out monitoring — the reagent top-up and a final wash
+  — is still to come.)
 - **Single-FOV acquisitions now engage + settle PFS before recording.**
   Previously only the multi-position path re-engaged PFS after a stage move; a
   single-FOV run (``use_positions`` off) never did, so if the MM acquisition
