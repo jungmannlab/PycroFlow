@@ -1,0 +1,139 @@
+"""Tests for the picasso-workflow analysis-folder generator."""
+
+import os
+import unittest
+
+import yaml
+
+from PycroFlow import analysis_export as ax
+from PycroFlow.tests import TEST_OUTPUT_DIR
+
+
+class RenderTest(unittest.TestCase):
+    TAGS = ["cell 1_round1_R1", "cell 1_round2_R2", "cell 1_round3_R3"]
+    PATHS = ["/data/run/round1_R1", "/data/run/round2_R2", "/data/run/r3.tif"]
+
+    def test_start_workflow_is_valid_python(self):
+        src = ax.render_start_workflow(self.TAGS, self.PATHS, aggregate=True)
+        compile(src, "start_workflow.py", "exec")  # must parse
+
+    def test_start_workflow_has_expected_modules_and_datasets(self):
+        src = ax.render_start_workflow(self.TAGS, self.PATHS, aggregate=True)
+        for module in (
+            "analysis_documentation",
+            "load_dataset_movie",
+            "picasso_localize",
+            "picasso_undrift_rcc",
+            "picasso_undrift_aim",
+            "save_single_dataset",
+            "load_datasets_to_aggregate",
+            "align_channels",
+            "save_datasets_aggregated",
+        ):
+            self.assertIn(module, src)
+        self.assertIn("AggregationWorkflowCoordinator", src)
+        self.assertIn("#tags", src)
+        self.assertIn(self.TAGS[0], src)
+        self.assertIn(self.PATHS[0], src)
+        self.assertIn(
+            "run_analysis(workflow_modules_sgl, " "workflow_modules_agg)", src
+        )
+
+    def test_single_only_uses_single_coordinator(self):
+        src = ax.render_start_workflow(self.TAGS, self.PATHS, aggregate=False)
+        self.assertIn("SingleWorkflowCoordinator", src)
+        self.assertNotIn("workflow_modules_agg", src)
+        self.assertIn("run_analysis(workflow_modules_sgl)", src)
+
+    def test_aggregation_references_save_single_dataset_index(self):
+        # save_single_dataset is the 6th sgl module (index 5) -> 05_...
+        agg = ax.aggregation_modules()
+        load = dict(agg)["load_datasets_to_aggregate"]
+        self.assertIn("05_save_single_dataset", load["filepaths"][1])
+
+    def test_src_loc_info_shape(self):
+        info = ax.src_loc_info(self.TAGS, self.PATHS)
+        self.assertEqual(len(info), 1)
+        self.assertEqual(info[0]["#tags"], self.TAGS)
+        self.assertEqual(info[0]["filepath"], self.PATHS)
+
+
+class WriteFolderTest(unittest.TestCase):
+    def setUp(self):
+        self.out = os.path.join(TEST_OUTPUT_DIR, "pw_export_test")
+        for f in ("start_workflow.py", "src_loc.yaml"):
+            p = os.path.join(self.out, f)
+            if os.path.exists(p):
+                os.remove(p)
+
+    def test_writes_both_files_loadable(self):
+        tags = ["cell 1_a", "cell 1_b"]
+        paths = ["/data/a.ome.tif", "/data/b.ome.tif"]
+        ax.write_analysis_folder(self.out, tags, paths, aggregate=True)
+        wf = os.path.join(self.out, "start_workflow.py")
+        yml = os.path.join(self.out, "src_loc.yaml")
+        self.assertTrue(os.path.isfile(wf))
+        self.assertTrue(os.path.isfile(yml))
+        with open(wf) as f:
+            compile(f.read(), wf, "exec")
+        with open(yml) as f:
+            loaded = yaml.safe_load(f)
+        self.assertEqual(loaded[0]["#tags"], tags)
+        self.assertEqual(loaded[0]["filepath"], paths)
+
+    def test_overwrite_guard(self):
+        tags, paths = ["cell 1_a"], ["/data/a.tif"]
+        ax.write_analysis_folder(self.out, tags, paths)
+        wf = os.path.join(self.out, "start_workflow.py")
+        with open(wf, "a") as f:
+            f.write("\n# operator edit\n")
+        # Re-export without overwrite must NOT clobber the edit.
+        ax.write_analysis_folder(self.out, tags, paths, overwrite=False)
+        with open(wf) as f:
+            self.assertIn("# operator edit", f.read())
+        # With overwrite it is replaced.
+        ax.write_analysis_folder(self.out, tags, paths, overwrite=True)
+        with open(wf) as f:
+            self.assertNotIn("# operator edit", f.read())
+
+    def test_length_mismatch_raises(self):
+        with self.assertRaises(ValueError):
+            ax.write_analysis_folder(self.out, ["a"], ["x", "y"])
+
+    def test_empty_raises(self):
+        with self.assertRaises(ValueError):
+            ax.write_analysis_folder(self.out, [], [])
+
+
+class DeriveFromRunTest(unittest.TestCase):
+    def test_scans_datasets_skips_supporting_and_analysis(self):
+        run = os.path.join(TEST_OUTPUT_DIR, "pw_run_scan")
+        os.makedirs(os.path.join(run, "round1_R1"), exist_ok=True)
+        os.makedirs(os.path.join(run, "round2_R2"), exist_ok=True)
+        os.makedirs(os.path.join(run, "supporting_data"), exist_ok=True)
+        os.makedirs(os.path.join(run, "analysis"), exist_ok=True)
+        open(os.path.join(run, "round3_R3.ome.tif"), "w").close()
+        tags, paths = ax.analysis_targets_from_run(run, dataset_name="cell 1")
+        self.assertEqual(
+            tags,
+            ["cell 1_round1_R1", "cell 1_round2_R2", "cell 1_round3_R3"],
+        )
+        self.assertTrue(all(p.startswith(run) for p in paths))
+        # supporting_data + analysis excluded.
+        self.assertFalse(any("supporting_data" in p for p in paths))
+
+    def test_export_from_run_writes_folder(self):
+        run = os.path.join(TEST_OUTPUT_DIR, "pw_run_export")
+        os.makedirs(os.path.join(run, "round1_R1"), exist_ok=True)
+        out = ax.export_from_run(run, overwrite=True)
+        self.assertEqual(out, os.path.join(run, "analysis"))
+        self.assertTrue(os.path.isfile(os.path.join(out, "start_workflow.py")))
+
+    def test_export_from_empty_run_is_noop(self):
+        run = os.path.join(TEST_OUTPUT_DIR, "pw_run_empty")
+        os.makedirs(run, exist_ok=True)
+        self.assertIsNone(ax.export_from_run(run))
+
+
+if __name__ == "__main__":
+    unittest.main()
