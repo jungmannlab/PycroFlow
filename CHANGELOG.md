@@ -11,9 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Live focus & stage readout on the Imaging tab.** The tab now shows live PFS
   state/status (colour-coded), **PFS offset**, z-drive, XY stage, exposure and
-  acquisition progress, with small sparklines of z-drive / PFS-offset drift over
-  a run, plus idle-only manual controls to **engage PFS** and **set the PFS
-  offset**. It polls the MM Core only when idle; while a run owns the Core it
+  acquisition progress, with **drift plots** of z-drive / PFS-offset over a run
+  (time-labelled x-axis, min/max y-labels, and a selectable **time window** —
+  1 / 5 / 15 min / all), plus idle-only manual controls to **engage PFS** and
+  **set the PFS offset**. It polls the MM Core only when idle; while a run owns
+  the Core it
   shows the acquisition's own cached per-frame readings instead (no contention).
   The PFS offset (`tag_pfs`) is now also recorded in the per-frame
   `*_pfs.xlsx` log and probed at connect (it was previously commented out).

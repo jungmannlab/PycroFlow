@@ -1,73 +1,141 @@
-"""A tiny dependency-free sparkline: a rolling line plot of recent values.
+"""A tiny dependency-free drift plot: a rolling time-series line with axes.
 
 Used by the Imaging tab to visualise z-drive / PFS-offset drift over a run
-without pulling in a plotting dependency. Push values with :meth:`push`; the
-widget keeps the last ``capacity`` points and repaints a normalised polyline
-(min…max auto-scaled) with the latest value highlighted.
+without a plotting dependency. Push ``(value, timestamp)`` samples with
+:meth:`push`; the widget keeps the last ``capacity`` points, auto-scales the y
+range, draws the polyline over a selectable time ``window``, and labels the
+x-axis (relative time, e.g. ``-5m`` … ``now``) and the y-axis (min / max).
 """
 
 from collections import deque
 
 from PyQt6.QtCore import QPointF
-from PyQt6.QtGui import QPainter, QPen, QColor
+from PyQt6.QtGui import QPainter, QPen, QColor, QFont
 from PyQt6.QtWidgets import QWidget
 
 
-class Sparkline(QWidget):
-    def __init__(self, capacity=120, color="#1565c0", parent=None):
+class DriftPlot(QWidget):
+    def __init__(self, capacity=10800, color="#1565c0", parent=None):
         super().__init__(parent)
-        self._values = deque(maxlen=max(2, int(capacity)))
+        # (timestamp_seconds, value) samples, oldest first.
+        self._pts = deque(maxlen=max(2, int(capacity)))
         self._color = QColor(color)
-        self.setMinimumHeight(28)
-        self.setMinimumWidth(80)
+        self._window_s = None  # None = show all samples
+        self.setMinimumHeight(60)
+        self.setMinimumWidth(120)
+        f = QFont()
+        f.setPointSize(7)
+        self._font = f
 
-    def push(self, value):
-        """Append a numeric sample (ignored if value is None / non-numeric)."""
+    def push(self, value, timestamp):
+        """Append a numeric sample at ``timestamp`` (seconds, monotonic)."""
         try:
-            self._values.append(float(value))
+            v = float(value)
+            t = float(timestamp)
         except (TypeError, ValueError):
             return
+        self._pts.append((t, v))
+        self.update()
+
+    def set_window(self, seconds):
+        """Set the visible time window in seconds (None / 0 = show all)."""
+        self._window_s = seconds if seconds and seconds > 0 else None
         self.update()
 
     def clear(self):
-        self._values.clear()
+        self._pts.clear()
         self.update()
+
+    def _visible(self):
+        """Samples within the selected window, relative to the latest sample."""
+        pts = list(self._pts)
+        if not pts:
+            return [], 0.0
+        t_now = pts[-1][0]
+        if self._window_s is not None:
+            cutoff = t_now - self._window_s
+            pts = [(t, v) for (t, v) in pts if t >= cutoff]
+        return pts, t_now
+
+    @staticmethod
+    def _fmt_time(dt):
+        """Format a negative-seconds offset (dt <= 0) as a short label."""
+        dt = abs(dt)
+        if dt < 90:
+            return "-{:d}s".format(int(round(dt)))
+        return "-{:.1f}m".format(dt / 60.0)
 
     def paintEvent(self, event):  # noqa: N802 - Qt override
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setFont(self._font)
         w = self.width()
         h = self.height()
-        pad = 2.0
-        # Baseline so an empty/flat series still reads as "no drift".
+        left = 42.0  # room for y labels
+        bottom = 14.0  # room for x labels
+        top = 2.0
+        right = 4.0
+        plot_w = max(1.0, w - left - right)
+        plot_h = max(1.0, h - top - bottom)
+
+        # Frame + baseline
         painter.setPen(QPen(QColor("#dddddd"), 1))
-        painter.drawLine(int(pad), h // 2, int(w - pad), h // 2)
-        values = list(self._values)
-        if len(values) < 2:
+        painter.drawLine(
+            int(left), int(top + plot_h), int(w - right), int(top + plot_h)
+        )
+
+        pts, t_now = self._visible()
+        if len(pts) < 2:
+            painter.setPen(QPen(QColor("#999999"), 1))
+            painter.drawText(
+                int(left + 4),
+                int(top + plot_h / 2),
+                "collecting…",
+            )
             return
-        vmin = min(values)
-        vmax = max(values)
+
+        vmin = min(v for _, v in pts)
+        vmax = max(v for _, v in pts)
         span = vmax - vmin
         if span <= 0:
-            span = 1.0  # flat line: draw it centred
-        n = len(values)
-        xw = (w - 2 * pad) / (n - 1)
-        yh = h - 2 * pad
+            span = 1.0
+        t0 = pts[0][0]
+        tspan = t_now - t0
+        if tspan <= 0:
+            tspan = 1.0
 
-        def _pt(i, v):
-            x = pad + i * xw
-            # invert y (0 at top); higher value → higher on screen
-            y = pad + yh * (1.0 - (v - vmin) / span)
+        def _pt(t, v):
+            x = left + plot_w * ((t - t0) / tspan)
+            y = top + plot_h * (1.0 - (v - vmin) / span)
             return QPointF(x, y)
 
         painter.setPen(QPen(self._color, 1.5))
-        prev = _pt(0, values[0])
-        for i in range(1, n):
-            cur = _pt(i, values[i])
+        prev = _pt(*pts[0])
+        for t, v in pts[1:]:
+            cur = _pt(t, v)
             painter.drawLine(prev, cur)
             prev = cur
-        # Highlight the latest sample.
-        painter.setPen(QPen(self._color, 1))
         painter.setBrush(self._color)
-        last = _pt(n - 1, values[-1])
-        painter.drawEllipse(last, 2.0, 2.0)
+        painter.setPen(QPen(self._color, 1))
+        painter.drawEllipse(_pt(*pts[-1]), 2.0, 2.0)
+
+        # y-axis labels: max (top), min (bottom)
+        painter.setPen(QPen(QColor("#666666"), 1))
+        painter.drawText(2, int(top + 8), "{:.2f}".format(vmax))
+        painter.drawText(2, int(top + plot_h), "{:.2f}".format(vmin))
+
+        # x-axis labels: window start (left) and "now" (right)
+        painter.drawText(
+            int(left),
+            int(h - 2),
+            self._fmt_time(t0 - t_now),
+        )
+        painter.drawText(
+            int(w - right - 22),
+            int(h - 2),
+            "now",
+        )
+
+
+# Back-compat alias (the earlier axis-less name).
+Sparkline = DriftPlot

@@ -8,6 +8,8 @@ never contends with the orchestrator). Manual PFS controls (engage / set
 offset) are idle-only — they write to the hardware.
 """
 
+import time
+
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (
     QWidget,
@@ -18,15 +20,25 @@ from PyQt6.QtWidgets import (
     QFormLayout,
     QPushButton,
     QDoubleSpinBox,
+    QComboBox,
 )
 
-from PycroFlow.gui.widgets.sparkline import Sparkline
+from PycroFlow.gui.widgets.sparkline import DriftPlot
 from PycroFlow.gui.widgets.worker import run_in_background
 
 # PFS status classification is shared with the imaging backend via
 # PycroFlow.pfs_status (dependency-light — no pycromanager pulled in), so the
 # colour coding never diverges from what the acquisition treats as in-focus.
 from PycroFlow.pfs_status import is_healthy, is_unhealthy
+
+#: Drift-plot time windows: (label, seconds; None = all).
+_DRIFT_WINDOWS = (
+    ("1 min", 60),
+    ("5 min", 300),
+    ("15 min", 900),
+    ("All", None),
+)
+_DEFAULT_WINDOW_INDEX = 1  # 5 min
 
 
 class ImagingTab(QWidget):
@@ -92,12 +104,24 @@ class ImagingTab(QWidget):
         form.addRow("At run start", self.runstart_label)
         focus_layout.addLayout(form)
 
+        window_row = QHBoxLayout()
+        window_row.addWidget(QLabel("Drift window"))
+        self.window_combo = QComboBox()
+        for label, _seconds in _DRIFT_WINDOWS:
+            self.window_combo.addItem(label)
+        self.window_combo.setCurrentIndex(_DEFAULT_WINDOW_INDEX)
+        self.window_combo.currentIndexChanged.connect(self._on_window_changed)
+        window_row.addWidget(self.window_combo)
+        window_row.addStretch()
+        focus_layout.addLayout(window_row)
+
         spark = QFormLayout()
-        self.zdrive_spark = Sparkline(color="#1565c0")
+        self.zdrive_spark = DriftPlot(color="#1565c0")
         spark.addRow("Z-drive drift", self.zdrive_spark)
-        self.offset_spark = Sparkline(color="#6a1b9a")
+        self.offset_spark = DriftPlot(color="#6a1b9a")
         spark.addRow("PFS offset drift", self.offset_spark)
         focus_layout.addLayout(spark)
+        self._on_window_changed(_DEFAULT_WINDOW_INDEX)
 
         # Manual PFS controls (idle-only — these write to the hardware).
         controls = QHBoxLayout()
@@ -153,6 +177,13 @@ class ImagingTab(QWidget):
         if self._on_connect is not None:
             self._on_connect()
 
+    def _on_window_changed(self, index):
+        """Apply the selected drift-plot time window to both plots."""
+        if 0 <= index < len(_DRIFT_WINDOWS):
+            seconds = _DRIFT_WINDOWS[index][1]
+            self.zdrive_spark.set_window(seconds)
+            self.offset_spark.set_window(seconds)
+
     # -- live polling ----------------------------------------------------------
     def _poll(self):
         """Pull one focus/stage snapshot (off the GUI thread) and render it."""
@@ -203,8 +234,9 @@ class ImagingTab(QWidget):
             self.acq_label.setText("acquiring {}/{} frames".format(cur, tot))
         else:
             self.acq_label.setText("idle")
-        self.zdrive_spark.push(state.get("zdrive"))
-        self.offset_spark.push(state.get("pfs_offset"))
+        t = time.monotonic()
+        self.zdrive_spark.push(state.get("zdrive"), t)
+        self.offset_spark.push(state.get("pfs_offset"), t)
         last = state.get("last_dataset")
         if last:
             import os

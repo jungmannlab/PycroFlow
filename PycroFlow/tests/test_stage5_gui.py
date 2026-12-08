@@ -4092,6 +4092,28 @@ class TestImagingTab(unittest.TestCase):
         tab._apply_state({"pfs_status": "Out of Range", "acquiring": False})
         self.assertIn("c62828", tab.pfs_label.styleSheet())  # red
 
+    def test_drift_window_combo_sets_plot_window(self):
+        svc = _FakeImagingSvc()
+        tab = self._tab(system_service=svc)
+        tab.window_combo.setCurrentIndex(0)  # 1 min
+        self.assertEqual(tab.zdrive_spark._window_s, 60)
+        self.assertEqual(tab.offset_spark._window_s, 60)
+        tab.window_combo.setCurrentIndex(3)  # All
+        self.assertIsNone(tab.zdrive_spark._window_s)
+
+    def test_drift_plot_window_filters_by_time(self):
+        from PycroFlow.gui.widgets.sparkline import DriftPlot
+
+        p = DriftPlot()
+        for i in range(10):
+            p.push(float(i), float(i))  # value=i at t=i (0..9)
+        p.set_window(3)  # last 3 s → t >= 6
+        visible, t_now = p._visible()
+        self.assertEqual(t_now, 9.0)
+        self.assertTrue(all(t >= 6.0 for t, _ in visible))
+        p.set_window(None)  # all
+        self.assertEqual(len(p._visible()[0]), 10)
+
     def test_acquiring_label_shows_frame_count(self):
         svc = _FakeImagingSvc()
         tab = self._tab(system_service=svc)
