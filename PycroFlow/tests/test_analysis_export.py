@@ -108,18 +108,29 @@ class WriteFolderTest(unittest.TestCase):
 class DeriveFromRunTest(unittest.TestCase):
     def test_scans_datasets_skips_supporting_and_analysis(self):
         run = os.path.join(TEST_OUTPUT_DIR, "pw_run_scan")
-        os.makedirs(os.path.join(run, "round1_R1"), exist_ok=True)
-        os.makedirs(os.path.join(run, "round2_R2"), exist_ok=True)
+        d1 = os.path.join(run, "round1_R1_1")
+        os.makedirs(d1, exist_ok=True)
+        # pycromanager dataset: first chunk + a later chunk + a non-image file.
+        open(os.path.join(d1, "round1_R1_NDTiffStack.tif"), "w").close()
+        open(os.path.join(d1, "round1_R1_NDTiffStack_1.tif"), "w").close()
+        open(os.path.join(d1, "display_settings.json"), "w").close()
+        os.makedirs(os.path.join(run, "round2_R2_1"), exist_ok=True)
         os.makedirs(os.path.join(run, "supporting_data"), exist_ok=True)
         os.makedirs(os.path.join(run, "analysis"), exist_ok=True)
         open(os.path.join(run, "round3_R3.ome.tif"), "w").close()
         tags, paths = ax.analysis_targets_from_run(run, dataset_name="cell 1")
         self.assertEqual(
             tags,
-            ["cell 1_round1_R1", "cell 1_round2_R2", "cell 1_round3_R3"],
+            ["cell 1_round1_R1_1", "cell 1_round2_R2_1", "cell 1_round3_R3"],
         )
+        # A dataset folder points at the FIRST NDTiffStack file (not the folder,
+        # not the _1 chunk).
+        self.assertEqual(
+            paths[0], os.path.join(d1, "round1_R1_NDTiffStack.tif")
+        )
+        # A folder with no image file falls back to the folder path.
+        self.assertEqual(paths[1], os.path.join(run, "round2_R2_1"))
         self.assertTrue(all(p.startswith(run) for p in paths))
-        # supporting_data + analysis excluded.
         self.assertFalse(any("supporting_data" in p for p in paths))
 
     def test_export_from_run_writes_folder(self):

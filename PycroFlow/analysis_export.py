@@ -229,6 +229,28 @@ def render_start_workflow(tags, filepaths, aggregate=True):
     return "\n".join(lines)
 
 
+def _dataset_movie_path(folder):
+    """The first image file inside a pycromanager dataset ``folder``, or None.
+
+    picasso's ``load_dataset_movie`` wants the first image file of a dataset,
+    not the folder — for a pycromanager NDTiff dataset that is
+    ``<prefix>_NDTiffStack.tif`` (the chunk with no ``_<n>`` index), e.g.
+    ``round1_LifeAct_1/round1_LifeAct_NDTiffStack.tif``. Falls back to the first
+    ``.ome.tif`` / ``.tif`` / ``.nd2`` in the folder.
+    """
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return None
+    nd = [n for n in names if n.endswith("NDTiffStack.tif")]
+    if nd:
+        return os.path.join(folder, nd[0])
+    movies = [n for n in names if n.lower().endswith(_MOVIE_SUFFIXES)]
+    if movies:
+        return os.path.join(folder, movies[0])
+    return None
+
+
 def analysis_targets_from_run(run_dir, dataset_name=DEFAULT_DATASET_NAME):
     """Derive ``(tags, filepaths)`` by scanning a PycroFlow run folder.
 
@@ -258,7 +280,9 @@ def analysis_targets_from_run(run_dir, dataset_name=DEFAULT_DATASET_NAME):
             continue
         path = os.path.join(run_dir, name)
         if os.path.isdir(path):
-            entries.append((name, path))
+            # A pycromanager dataset is a folder; picasso loads the FIRST image
+            # file inside it (e.g. ``<prefix>_NDTiffStack.tif``), not the folder.
+            entries.append((name, _dataset_movie_path(path) or path))
         elif name.lower().endswith(_MOVIE_SUFFIXES):
             # strip a single/double extension (.ome.tif)
             base = name
