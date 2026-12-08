@@ -237,6 +237,17 @@ def write_env(updates: dict, path: str | os.PathLike | None = None) -> Path:
         os.chmod(ep, stat.S_IRUSR | stat.S_IWUSR)
     except OSError:  # pragma: no cover - best effort (e.g. some Windows FS)
         pass
+    # Apply the saved values to the LIVE process environment too. The startup
+    # .env load is override=False, so without this a value already in
+    # os.environ (e.g. a token loaded at launch) would shadow the just-saved one
+    # until the next restart — e.g. rotating PAINT_REGISTRY_TOKEN would still
+    # read the old token (Doctor 401, writes fail). An empty value clears the
+    # variable in-process, matching how it clears it in the file.
+    for key, value in updates.items():
+        if value == "":
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = str(value)
     logger.info("setup wizard: wrote {} ({} variables)", ep, len(updates))
     return ep
 
