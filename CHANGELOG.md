@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The Fluid tab's live schematic animates the syringe smoothly.** It read only
+  the pump's last-commanded target volume, so the barrel jumped step-wise per
+  command. The barrel now interpolates toward the target using the within-step
+  inject/pump-out progress fraction (`ExperimentService.step_progress`), and the
+  poll interval dropped to 120 ms — so the piston moves continuously during a
+  run. Display-only (no serial traffic, no hardware change).
+
 ### Added
 
 - **Live focus & stage readout on the Imaging tab.** The tab now shows live PFS
@@ -35,6 +44,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **More complete fluid monitoring.** With `monitor_fluid` on, two previously
+  unmonitored fluid legs now get a concurrent wash-monitor movie: the **initial
+  imager's wash-out** (the flush before the first exchange) and the **reagent
+  top-up** injection (`vol_reagent_post`, when scheduled). The final round still
+  does no wash, so nothing is added there. All gated by `monitor_fluid`, so
+  default protocol snapshots are unchanged.
 - **Single-FOV acquisitions now engage + settle PFS before recording.**
   Previously only the multi-position path re-engaged PFS after a stage move; a
   single-FOV run (``use_positions`` off) never did, so if the MM acquisition
