@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.11] - 2026-12-08
+
 ### Changed
 
 - **The Fluid tab's live schematic animates the syringe smoothly.** It read only
