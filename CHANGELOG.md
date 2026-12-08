@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.12] - 2026-12-08
+
+### Fixed
+
+- **A saved `.env` value (e.g. a rotated registry token) now takes effect
+  without a restart.** `setup_core.write_env` wrote only the file; since the
+  startup `.env` load is `override=False`, a token already in `os.environ` from
+  launch shadowed the just-saved one — so after rotating `PAINT_REGISTRY_TOKEN`
+  the Doctor tab still reported it "healthy but token rejected (HTTP 401)" and
+  writes failed until the app was restarted. `write_env` now also applies each
+  saved value to the live process environment (empty clears it), so the Doctor
+  check and the per-run registry client pick up the new token immediately.
+
 ## [0.3.11] - 2026-12-08
 
 ### Changed
