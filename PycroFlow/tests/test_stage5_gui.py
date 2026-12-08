@@ -2181,7 +2181,15 @@ class TestSchemaForm(unittest.TestCase):
         )
         self.assertEqual(
             fields[3:],
-            ["monitor_fluid", "monitor_t_exp", "monitor_margin_s"],
+            [
+                "monitor_fluid",
+                "monitor_t_exp",
+                "monitor_margin_s",
+                "final_topup",
+                "final_wash",
+                "final_topup_reservoir",
+                "final_topup_volume",
+            ],
         )
 
     def test_exchange_imager_rows_update_live_on_reservoir_edit(self):

@@ -638,6 +638,77 @@ class TestReagentVolumes(unittest.TestCase):
     def _types(protocol):
         return [e["$type"] for e in protocol["fluid"]["protocol_entries"]]
 
+    @staticmethod
+    def _topup_design(**topup):
+        from PycroFlow.schemas import validate_experiment_design
+
+        experiment = {
+            "type": "Exchange",
+            "wash_buffer": "Buffer",
+            "imagers": ["I1"],
+        }
+        experiment.update(topup)
+        design = {
+            "base_name": "x",
+            "save_dir": TEST_OUTPUT_DIR,
+            "fluid": {
+                "settings": {
+                    "vol_wash": 200.0,
+                    "vol_reagent": 100.0,
+                    "reservoir_names": {2: "Buffer", 3: "I1"},
+                    "special_names": {},
+                    "experiment": experiment,
+                }
+            },
+            "img": {"settings": {"t_exp": 100.0, "frames": 10}},
+        }
+        design = validate_experiment_design(design).model_dump(by_alias=True)
+        return pprot.ProtocolBuilder().build_protocol(design)
+
+    def test_no_post_run_topup_by_default(self):
+        proto = self._topup_design()  # final_topup defaults off
+        self.assertFalse(
+            any(
+                e["$type"] == "inject" and e.get("extractionfactor") == 0
+                for e in proto["fluid"]["protocol_entries"]
+            )
+        )
+
+    def test_post_run_topup_injects_buffer_and_stays_in(self):
+        from PycroFlow.schemas import check_runnable
+
+        proto = self._topup_design(
+            final_topup=True,
+            final_topup_reservoir="Buffer",
+            final_topup_volume=150.0,
+        )
+        injects = self._injects(proto)
+        last = injects[-1]
+        # Keep-wet top-up: Buffer (res 2), 150 µl, no extraction (stays in).
+        self.assertEqual(last["reservoir_id"], 2)
+        self.assertEqual(last["volume"], 150)
+        self.assertEqual(last.get("extractionfactor"), 0)
+        self.assertEqual(check_runnable(proto), [])
+
+    def test_post_run_topup_defaults_to_wash_buffer_and_volume(self):
+        # No reservoir / volume given -> wash buffer + vol_wash.
+        proto = self._topup_design(final_topup=True)
+        last = self._injects(proto)[-1]
+        self.assertEqual(last["reservoir_id"], 2)  # Buffer
+        self.assertEqual(last["volume"], 200)  # vol_wash
+
+    def test_post_run_final_wash_precedes_topup(self):
+        from PycroFlow.schemas import check_runnable
+
+        proto = self._topup_design(final_topup=True, final_wash=True)
+        # The final wash adds an extra Buffer inject before the keep-wet top-up.
+        buffer_injects = [
+            e for e in self._injects(proto) if e["reservoir_id"] == 2
+        ]
+        self.assertGreaterEqual(len(buffer_injects), 2)
+        self.assertEqual(self._injects(proto)[-1].get("extractionfactor"), 0)
+        self.assertEqual(check_runnable(proto), [])
+
     def test_vol_reagent_is_the_pre_imaging_inject(self):
         protocol = self._exchange(vol_reagent=120.0)
         # I1 is reservoir 3; its main pre-inject carries the vol_reagent volume.

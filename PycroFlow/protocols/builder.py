@@ -897,6 +897,44 @@ class ProtocolBuilder:
                         self.create_step_laserenable("all", False)
                         self.create_step_setshutter(state=False)
 
+        # Optional post-run keep-alive: once imaging is done, wash the sample
+        # (optional) and inject buffer so it does not dry out before the
+        # operator returns. Fluid-only — no imaging/illu coordination follows.
+        if experiment.get("final_topup"):
+            if experiment.get("final_wash"):
+                self.create_stepset_flush(
+                    volumes,
+                    res_idcs,
+                    wait_after_pickup,
+                    reagent=washbuf,
+                    washing=True,
+                    unique_name="final-wash",
+                    readable_name="final wash",
+                    img_wait=False,
+                    illu_wait=False,
+                )
+            topup_res = experiment.get("final_topup_reservoir") or washbuf
+            topup_vol = (
+                experiment.get("final_topup_volume") or volumes["vol_wash"]
+            )
+            if topup_res in res_idcs and topup_vol:
+                # extractionfactor=0: keep the buffer IN the chamber (do not
+                # pump it back out) so the sample stays wet. (``round`` is the
+                # loop index here — shadows the builtin — so avoid round().)
+                self.create_step_inject(
+                    volume=int(topup_vol),
+                    reservoir_id=res_idcs[topup_res],
+                    delay=wait_after_pickup,
+                    extractionfactor=0,
+                )
+            elif topup_res not in res_idcs:
+                logger.warning(
+                    "final top-up reservoir {!r} is not in the design's "
+                    "reservoirs; skipping the post-run top-up.".format(
+                        topup_res
+                    )
+                )
+
         return self.steps, self.reservoir_vols
 
     def create_steps_sph_resi(self, config):
