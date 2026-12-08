@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The Fluid tab's live schematic animates the syringe smoothly.** It read only
+  the pump's last-commanded target volume, so the barrel jumped step-wise per
+  command. The barrel now interpolates toward the target using the within-step
+  inject/pump-out progress fraction (`ExperimentService.step_progress`), and the
+  poll interval dropped to 120 ms — so the piston moves continuously during a
+  run. Display-only (no serial traffic, no hardware change).
+
 ### Added
 
 - **Live focus & stage readout on the Imaging tab.** The tab now shows live PFS

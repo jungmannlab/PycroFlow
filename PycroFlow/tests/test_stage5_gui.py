@@ -2994,6 +2994,43 @@ class TestFluidSchematic(unittest.TestCase):
         self.assertEqual(cell(7, 6, 4), (0, 2))  # above port 1, row start
         self.assertEqual(cell(12, 6, 4), (5, 2))  # end of the second row
 
+    def test_syringe_interpolates_toward_target_with_progress(self):
+        from PycroFlow.gui.widgets.fluid_schematic import FluidSchematic
+
+        w = FluidSchematic()
+        pa = lambda v: {  # noqa: E731
+            "pump_a": {"valve": "in", "volume": v, "capacity": 500.0}
+        }
+        # Baseline target 0 (no progress -> snaps).
+        w.set_state(pa(0.0))
+        self.assertEqual(w._display_volume("pump_a", {"volume": 0.0}), 0.0)
+        # New target 400 at 50% progress -> halfway (0 -> 200).
+        w.set_state(pa(400.0), progress=0.5)
+        self.assertAlmostEqual(
+            w._display_volume("pump_a", {"volume": 400.0}), 200.0
+        )
+        # Same target at 100% progress -> reaches the target.
+        w.set_state(pa(400.0), progress=1.0)
+        self.assertAlmostEqual(
+            w._display_volume("pump_a", {"volume": 400.0}), 400.0
+        )
+        # A fresh target with no progress snaps to it.
+        w.set_state(pa(100.0))
+        self.assertEqual(w._display_volume("pump_a", {"volume": 100.0}), 100.0)
+
+    def test_fluid_tab_progress_fraction(self):
+        from PycroFlow.gui.tabs.fluid_tab import FluidTab
+        from PycroFlow.services import SystemService
+
+        svc = SystemService()
+        # (elapsed, estimate, label) -> fraction; None when no/garbage progress.
+        tab = FluidTab(svc, fluid_progress=lambda: (3.0, 6.0, "inject R1"))
+        self.assertAlmostEqual(tab._fluid_progress_fraction(), 0.5)
+        tab._fluid_progress = lambda: None
+        self.assertIsNone(tab._fluid_progress_fraction())
+        tab._fluid_progress = lambda: (5.0, 0.0, "x")  # zero estimate
+        self.assertIsNone(tab._fluid_progress_fraction())
+
     def test_renders_topology_and_live_state_without_error(self):
         from PyQt6.QtGui import QPixmap
         from PycroFlow.services import SystemService

@@ -389,6 +389,9 @@ class PycroFlowMainWindow(QMainWindow):
         self.fluid_tab = FluidTab(
             self._system_service,
             on_connect=lambda: self._connect_system("fluid"),
+            fluid_progress=lambda: self._experiment_service.step_progress().get(
+                "fluid"
+            ),
         )
         self.imaging_tab = ImagingTab(
             self._system_service,
