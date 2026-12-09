@@ -97,6 +97,24 @@ class TestEntryDuration(unittest.TestCase):
         )
         self.assertAlmostEqual(d, 120.0 / 10000 + 1.6)
 
+    def test_air_chase_uses_nominal_volume_plus_overhead(self):
+        # air_chase carries no volume: the run-level estimate uses the nominal
+        # (400 µl) at the fallback velocity + the inject overhead.
+        d = estimate_entry_duration(
+            {"$type": "air_chase"}, {"max_velocity": 1000}
+        )
+        self.assertAlmostEqual(d, 120.0 * 400.0 / 1000 + 3.45)
+
+    def test_air_chase_nominal_volume_is_overridable(self):
+        d = estimate_entry_duration(
+            {"$type": "air_chase"},
+            {"max_velocity": 1000, "est_air_chase_volume": 100},
+        )
+        self.assertAlmostEqual(d, 120.0 * 100.0 / 1000 + 3.45)
+
+    def test_air_chase_without_velocity_is_zero(self):
+        self.assertEqual(estimate_entry_duration({"$type": "air_chase"}), 0.0)
+
     def test_inject_adds_equilibration_delays(self):
         d = estimate_entry_duration(
             {"$type": "inject", "volume": 500, "velocity": 1000, "delay": 5},

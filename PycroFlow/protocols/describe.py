@@ -108,6 +108,8 @@ def describe_entry(entry, reservoir_names=None):
         return "Extract {} from the sample".format(
             format_volume(entry.get("volume"))
         )
+    if type_ == "air_chase":
+        return "Chase the tubing with air (push the reagent into the sample)"
     if type_ == "incubate":
         return "Incubate for {}".format(format_duration(entry.get("duration")))
     if type_ == "acquire":
@@ -145,6 +147,8 @@ def action_label(entry, reservoir_names=None):
         )
     if type_ == "pump_out":
         return "extract"
+    if type_ == "air_chase":
+        return "air chase"
     if type_ == "incubate":
         return "incubate"
     if type_ == "acquire":
@@ -164,7 +168,7 @@ def action_label(entry, reservoir_names=None):
 
 
 #: Entry ``$type``\ s that carry narration (everything else is dropped).
-_NARRATABLE = ("inject", "pump_out", "incubate", "acquire")
+_NARRATABLE = ("inject", "pump_out", "air_chase", "incubate", "acquire")
 
 
 def _coalesce(entries):

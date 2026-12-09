@@ -2165,6 +2165,8 @@ class TestSchemaForm(unittest.TestCase):
                 "monitor_fluid",
                 "monitor_t_exp",
                 "monitor_margin_s",
+                "air_chase_imager",
+                "air_chase_buffer",
                 "final_topup",
                 "final_wash",
                 "final_topup_reservoir",

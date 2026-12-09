@@ -17,6 +17,7 @@ parses lazily and falls back to the original ``$type`` string dispatch.
 from PycroFlow.schemas import validate_protocol
 from PycroFlow.schemas.protocol_schema import (
     AcquireEntry,
+    AirChaseEntry,
     AwaitAcquisitionEntry,
     FlushEntry,
     IncubateEntry,
@@ -42,6 +43,7 @@ ENTRY_MODELS_BY_TYPE = {
     "incubate": IncubateEntry,
     "flush": FlushEntry,
     "pump_out": PumpOutEntry,
+    "air_chase": AirChaseEntry,
     "await_acquisition": AwaitAcquisitionEntry,
     "signal": SignalEntry,
     "wait for signal": WaitForSignalEntry,
@@ -107,6 +109,7 @@ __all__ = [
     "IncubateEntry",
     "FlushEntry",
     "PumpOutEntry",
+    "AirChaseEntry",
     "AwaitAcquisitionEntry",
     "SignalEntry",
     "WaitForSignalEntry",
