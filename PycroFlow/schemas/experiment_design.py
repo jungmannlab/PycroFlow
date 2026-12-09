@@ -444,15 +444,18 @@ class FluidSettings(BaseModel):
 
     model_config = _CFG
     reservoir_names: Dict[int, str] = _field(
-        key_choices_from="reservoir_ids",
+        # One fixed row per reservoir wired in the setup (in id order); name the
+        # ones you use, leave the rest blank — a blank name behaves exactly like
+        # a reservoir not listed at all. Replaces the old free-form add/remove
+        # table where ids could be out of order or duplicated.
+        rows_from="reservoir_ids",
         columns=["Reservoir ID", "Name"],
         # The names defined here populate the imager/buffer dropdowns; publish
         # them live so those dropdowns update as the table is edited.
         provides="reservoir_names",
-        tooltip="Map each reservoir id (a physical valve / multiplexer "
-        "position wired in the setup) to a friendly name. Every "
-        "imager/buffer/adapter field elsewhere in the design picks from "
-        "these names.",
+        tooltip="Name the reservoirs you use (one row per setup reservoir). "
+        "Every imager/buffer/adapter field elsewhere in the design picks from "
+        "these names; un-named reservoirs are ignored.",
     )
     # Stored name -> id, but displayed (ID, name) for consistency with
     # reservoir_names (display_value_first swaps the columns; the id column

@@ -592,6 +592,107 @@ class _MappingEditor(QGroupBox):
         return out
 
 
+class _FixedKeyMappingEditor(QGroupBox):
+    """dict[int, str] as a fixed row per available key — no add/remove.
+
+    One row per reservoir id taken from the ``rows_from`` context option list
+    (the setup's manifold), unioned with any ids already in the value so a
+    loaded design never loses rows, shown in sorted order. Each row has a name
+    field; a **blank name omits that id from the value**, so an un-named
+    reservoir behaves exactly like one not listed at all (today's behaviour) —
+    the operator just names the ones they use, and the ids are always the
+    setup's, in order, instead of a free-form add/remove table.
+    """
+
+    def __init__(
+        self,
+        key_ann,
+        val_ann,
+        value,
+        title,
+        *,
+        rows_from,
+        columns=None,
+        provides=None,
+        context=None,
+        parent=None,
+    ):
+        super().__init__(title, parent)
+        self.is_block = True
+        self._key_ann = key_ann
+        self._val_ann = val_ann
+        self._rows_from = rows_from
+        self._provides = provides
+        self._ctx = context
+        self._columns = columns or ["Reservoir ID", "Name"]
+        self._values = {}  # id -> name (loaded + typed; survives rebuilds)
+        for k, v in (value or {}).items():
+            try:
+                self._values[_coerce_scalar(str(k), key_ann)] = v
+            except Exception:  # pragma: no cover - skip unparseable keys
+                pass
+        self._name_widgets = {}  # id -> QLineEdit
+        self._lay = QVBoxLayout(self)
+        self._grid = QGridLayout()
+        self._lay.addLayout(self._grid)
+        self._rebuild()
+        if rows_from and hasattr(self._ctx, "subscribe"):
+            # Rebuild rows when the setup (and thus its reservoir ids) changes.
+            self._ctx.subscribe(rows_from, lambda _opts=None: self._rebuild())
+
+    def _available_ids(self):
+        ctx_ids = []
+        if self._ctx is not None and self._rows_from:
+            ctx_ids = self._ctx.get(self._rows_from, []) or []
+        ids = set(self._values.keys())
+        for i in ctx_ids:
+            try:
+                ids.add(_coerce_scalar(str(i), self._key_ann))
+            except Exception:  # pragma: no cover - defensive
+                pass
+        return sorted(ids)
+
+    def _capture(self):
+        """Fold the current field texts back into ``self._values``."""
+        for rid, w in self._name_widgets.items():
+            t = w.text().strip()
+            if t:
+                self._values[rid] = t
+            else:
+                self._values.pop(rid, None)
+
+    def _rebuild(self):
+        self._capture()
+        while self._grid.count():
+            w = self._grid.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
+        self._name_widgets = {}
+        for c, head in enumerate(self._columns):
+            self._grid.addWidget(QLabel("<b>{}</b>".format(head)), 0, c)
+        for row, rid in enumerate(self._available_ids(), start=1):
+            self._grid.addWidget(QLabel(str(rid)), row, 0)
+            edit = QLineEdit(str(self._values.get(rid, "") or ""))
+            self._grid.addWidget(edit, row, 1)
+            self._name_widgets[rid] = edit
+            if self._provides:
+                edit.textChanged.connect(lambda _=None: self._notify())
+        self._notify()
+
+    def _notify(self):
+        if self._provides and self._ctx is not None:
+            names = [w.text().strip() for w in self._name_widgets.values()]
+            self._ctx.set_options(self._provides, [n for n in names if n])
+
+    def get_value(self):
+        out = {}
+        for rid, w in self._name_widgets.items():
+            name = w.text().strip()
+            if name:
+                out[rid] = _coerce_scalar(name, self._val_ann)
+        return out
+
+
 class _ListModelEditor(QGroupBox):
     """list[Model] as add/remove sub-forms."""
 
@@ -790,6 +891,19 @@ def _make_editor(ann, optional, value, label, meta, context):
         kt, vt = (get_args(ann) + (str, str))[:2]
         if _is_model(vt):
             return _DictModelEditor(vt, value, label, context)
+        if meta.get("rows_from"):
+            # Fixed row per available key (all setup reservoirs), name each;
+            # blank = omitted. Used for reservoir_names.
+            return _FixedKeyMappingEditor(
+                kt,
+                vt,
+                value,
+                label,
+                rows_from=meta.get("rows_from"),
+                columns=meta.get("columns"),
+                provides=meta.get("provides"),
+                context=context,
+            )
         return _MappingEditor(
             kt,
             vt,
@@ -841,8 +955,10 @@ class _ModelEditor(QGroupBox):
         self._toggle = QToolButton()
         self._toggle.setAutoRaise(True)
         self._toggle.setCheckable(True)
-        self._toggle.setChecked(True)
-        self._toggle.setArrowType(Qt.ArrowType.DownArrow)
+        # Collapsed by default: the design is a deep tree of blocks, so opening
+        # it all expanded is overwhelming. Each section opens on click.
+        self._toggle.setChecked(False)
+        self._toggle.setArrowType(Qt.ArrowType.RightArrow)
         self._toggle.setToolTip("Collapse / expand this section.")
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
@@ -851,6 +967,7 @@ class _ModelEditor(QGroupBox):
         lay.addLayout(header)
         self._form = SchemaForm(model_cls, value or {}, context=context)
         lay.addWidget(self._form)
+        self._form.setVisible(False)
         self._toggle.toggled.connect(self._set_expanded)
 
     def _set_expanded(self, expanded):
