@@ -195,6 +195,30 @@ class ExchangeExperiment(BaseModel):
         tooltip="Extra seconds of monitoring beyond the estimated fluid-step "
         "duration, so the movie safely covers the whole injection.",
     )
+    final_topup: bool = _field(
+        False,
+        tooltip="After the run finishes, inject buffer into the sample so it "
+        "doesn't dry out before you get back to it.",
+    )
+    final_wash: bool = _field(
+        False,
+        tooltip="Wash the sample with the wash buffer once more before the "
+        "final top-up (only used when 'final topup' is on).",
+    )
+    final_topup_reservoir: Optional[str] = _field(
+        None,
+        choices_from="reservoir_names",
+        allow_none=True,
+        tooltip="Reservoir to top up the sample from (defaults to the wash "
+        "buffer when left empty).",
+    )
+    final_topup_volume: Optional[float] = _unit(
+        None,
+        unit="µl",
+        tooltip="Volume of buffer to inject at the end (defaults to the wash "
+        "volume when left empty). Injected without extraction so it stays in "
+        "the chamber.",
+    )
 
     def design_warnings(self):
         """Soft, non-blocking design warnings for this Exchange experiment.
