@@ -51,11 +51,13 @@ class RenderTest(unittest.TestCase):
         load = dict(agg)["load_datasets_to_aggregate"]
         self.assertIn("05_save_single_dataset", load["filepaths"][1])
 
-    def test_src_loc_info_shape(self):
+    def test_src_loc_info_is_a_bare_dict(self):
+        # Must be a mapping, not a list — the picasso-workflow GUI loader
+        # requires isinstance(yaml.safe_load(f), dict) and ignores a list.
         info = ax.src_loc_info(self.TAGS, self.PATHS)
-        self.assertEqual(len(info), 1)
-        self.assertEqual(info[0]["#tags"], self.TAGS)
-        self.assertEqual(info[0]["filepath"], self.PATHS)
+        self.assertIsInstance(info, dict)
+        self.assertEqual(info["#tags"], self.TAGS)
+        self.assertEqual(info["filepath"], self.PATHS)
 
 
 class WriteFolderTest(unittest.TestCase):
@@ -78,8 +80,11 @@ class WriteFolderTest(unittest.TestCase):
             compile(f.read(), wf, "exec")
         with open(yml) as f:
             loaded = yaml.safe_load(f)
-        self.assertEqual(loaded[0]["#tags"], tags)
-        self.assertEqual(loaded[0]["filepath"], paths)
+        # The picasso-workflow GUI folder loader requires a dict here, not a
+        # list — a list leaves the dataset table empty.
+        self.assertIsInstance(loaded, dict)
+        self.assertEqual(loaded["#tags"], tags)
+        self.assertEqual(loaded["filepath"], paths)
 
     def test_overwrite_guard(self):
         tags, paths = ["cell 1_a"], ["/data/a.tif"]
