@@ -1985,12 +1985,17 @@ class TestSchemaForm(unittest.TestCase):
         ed._combo.setCurrentText("750")
         self.assertEqual(form.to_dict()["laser"], 750)
 
-    def test_reservoir_ids_become_dropdown_when_setup_arrives(self):
-        # The form is built before a setup is loaded (empty startup form), so
-        # the id column must follow the context rather than snapshot it.
-        from PycroFlow.gui.widgets.schema_form import SchemaForm, FormContext
+    def test_reservoir_names_show_one_row_per_setup_reservoir(self):
+        # reservoir_names is a fixed row per setup reservoir (name the used
+        # ones, leave the rest blank). Built before a setup loads, so it must
+        # follow the context: initially only the loaded design's ids show, then
+        # every setup reservoir gets a row when the setup arrives.
+        from PycroFlow.gui.widgets.schema_form import (
+            SchemaForm,
+            FormContext,
+            _FixedKeyMappingEditor,
+        )
         from PycroFlow.schemas.experiment_design import FluidSettings
-        from PyQt6.QtWidgets import QComboBox, QLineEdit
 
         ctx = FormContext({"reservoir_ids": []})
         form = SchemaForm(
@@ -2003,16 +2008,36 @@ class TestSchemaForm(unittest.TestCase):
             context=ctx,
         )
         ed = form.field_editor("reservoir_names")
-        self.assertIsInstance(ed._rows[0][0], QLineEdit)
+        self.assertIsInstance(ed, _FixedKeyMappingEditor)
+        # No setup yet -> only the named ids from the loaded design.
+        self.assertEqual(sorted(ed._name_widgets), [1, 2])
+        # Setup arrives -> one row per reservoir id (named + blank alike).
         ctx.set_options("reservoir_ids", [1, 2, 3])
-        id_cell = ed._rows[0][0]
-        self.assertIsInstance(id_cell, QComboBox)
-        self.assertEqual(
-            [id_cell.itemText(i) for i in range(id_cell.count())],
-            ["1", "2", "3"],
-        )
-        # Switching the column to dropdowns must not lose the entered data.
+        self.assertEqual(sorted(ed._name_widgets), [1, 2, 3])
+        # Blank id 3 is omitted; entered names survive the rebuild.
         self.assertEqual(ed.get_value(), {1: "imager1", 2: "imager2"})
+        # Naming 3 adds it; clearing 1's name drops it (behaves as unlisted).
+        ed._name_widgets[3].setText("imager3")
+        ed._name_widgets[1].setText("")
+        self.assertEqual(ed.get_value(), {2: "imager2", 3: "imager3"})
+
+    def test_model_editor_collapsed_by_default(self):
+        # Nested design blocks open collapsed so the deep tree isn't
+        # overwhelming; the body is hidden until the arrow is toggled.
+        from PycroFlow.gui.widgets.schema_form import _ModelEditor
+        from PycroFlow.schemas.experiment_design import ExchangeExperiment
+
+        ed = _ModelEditor(
+            ExchangeExperiment,
+            {"type": "Exchange", "wash_buffer": "x"},
+            "experiment",
+        )
+        self.assertFalse(ed._toggle.isChecked())
+        self.assertTrue(ed._form.isHidden())  # explicitly hidden -> collapsed
+        # Toggling expands it (data is always readable regardless).
+        ed._toggle.setChecked(True)
+        self.assertFalse(ed._form.isHidden())
+        self.assertIn("wash_buffer", ed.get_value())
 
     @staticmethod
     def _next_tab_stop(w):
@@ -2025,51 +2050,6 @@ class TestSchemaForm(unittest.TestCase):
                 return cur
             cur = cur.nextInFocusChain()
         return None
-
-    def test_tab_runs_down_the_name_column(self):
-        # Tabbing out of a name field reached the row's ✕ button; it should
-        # go to the next row's name, so names are filled straight down. The
-        # id dropdowns are picked from their list, not tabbed through.
-        from PyQt6.QtCore import Qt
-        from PycroFlow.gui.widgets.schema_form import SchemaForm, FormContext
-        from PycroFlow.schemas.experiment_design import FluidSettings
-
-        form = SchemaForm(
-            FluidSettings,
-            {
-                "vol_wash": 10,
-                "reservoir_names": {1: "a", 2: "b", 3: "c"},
-                "experiment": {"type": "Exchange", "wash_buffer": "a"},
-            },
-            context=FormContext({"reservoir_ids": [1, 2, 3]}),
-        )
-        ed = form.field_editor("reservoir_names")
-        (r0_id, r0_name, r0_rm), (_, r1_name, _), (_, r2_name, _) = ed._rows
-        self.assertEqual(r0_rm.focusPolicy(), Qt.FocusPolicy.NoFocus)
-        self.assertEqual(r0_id.focusPolicy(), Qt.FocusPolicy.ClickFocus)
-        self.assertIs(self._next_tab_stop(r0_name), r1_name)
-        self.assertIs(self._next_tab_stop(r1_name), r2_name)
-
-    def test_free_text_id_column_stays_tabbable(self):
-        # Without a setup the id column is a text field, not a dropdown — it
-        # must stay in the tab chain or it could not be filled in at all.
-        from PyQt6.QtCore import Qt
-        from PycroFlow.gui.widgets.schema_form import SchemaForm
-        from PycroFlow.schemas.experiment_design import FluidSettings
-
-        form = SchemaForm(
-            FluidSettings,
-            {
-                "vol_wash": 10,
-                "reservoir_names": {1: "a", 2: "b"},
-                "experiment": {"type": "Exchange", "wash_buffer": "a"},
-            },
-        )
-        ed = form.field_editor("reservoir_names")
-        (r0_id, r0_name, _), (r1_id, _, _) = ed._rows
-        self.assertNotEqual(r0_id.focusPolicy(), Qt.FocusPolicy.ClickFocus)
-        self.assertIs(self._next_tab_stop(r0_id), r0_name)
-        self.assertIs(self._next_tab_stop(r0_name), r1_id)
 
     def test_setup_options_refresh_into_live_form(self):
         # Picking/switching a setup after a design is loaded must refresh the
@@ -2124,7 +2104,7 @@ class TestSchemaForm(unittest.TestCase):
             "R2", [wb._combo.itemText(i) for i in range(wb._combo.count())]
         )
         # Rename reservoir 2 in the table -> the imager dropdown updates.
-        name_cell = form.field_editor("reservoir_names")._rows[1][1]
+        name_cell = form.field_editor("reservoir_names")._name_widgets[2]
         name_cell.setText("NEWDYE")
         items = [wb._combo.itemText(i) for i in range(wb._combo.count())]
         self.assertIn("NEWDYE", items)
@@ -2181,7 +2161,17 @@ class TestSchemaForm(unittest.TestCase):
         )
         self.assertEqual(
             fields[3:],
-            ["monitor_fluid", "monitor_t_exp", "monitor_margin_s"],
+            [
+                "monitor_fluid",
+                "monitor_t_exp",
+                "monitor_margin_s",
+                "air_chase_imager",
+                "air_chase_buffer",
+                "final_topup",
+                "final_wash",
+                "final_topup_reservoir",
+                "final_topup_volume",
+            ],
         )
 
     def test_exchange_imager_rows_update_live_on_reservoir_edit(self):
@@ -2211,7 +2201,7 @@ class TestSchemaForm(unittest.TestCase):
             "R2", [row0._combo.itemText(i) for i in range(row0._combo.count())]
         )
         # Rename reservoir 2 -> the imager dropdown options follow.
-        form.field_editor("reservoir_names")._rows[1][1].setText("NEWDYE")
+        form.field_editor("reservoir_names")._name_widgets[2].setText("NEWDYE")
         self.assertIn(
             "NEWDYE",
             [row0._combo.itemText(i) for i in range(row0._combo.count())],
@@ -2255,8 +2245,7 @@ class TestSchemaForm(unittest.TestCase):
         # Stored mapping is still name -> id.
         self.assertEqual(form.to_dict()["special_names"], {"flushbuffer_a": 7})
 
-    def test_reservoir_id_dropdown_restricted_to_setup(self):
-        from PyQt6.QtWidgets import QComboBox
+    def test_reservoir_rows_are_the_setup_ids(self):
         from PycroFlow.gui.widgets.schema_form import SchemaForm
         from PycroFlow.schemas.experiment_design import FluidSettings
 
@@ -2270,10 +2259,10 @@ class TestSchemaForm(unittest.TestCase):
             context={"reservoir_names": ["R1"], "reservoir_ids": [1, 2, 3]},
         )
         rn = form.field_editor("reservoir_names")
-        key_w = rn._rows[0][0]
-        self.assertIsInstance(key_w, QComboBox)
-        items = [key_w.itemText(i) for i in range(key_w.count())]
-        self.assertEqual(set(items), {"1", "2", "3"})
+        # One fixed row per setup reservoir id (in order) — ids can't be
+        # mistyped / reordered / duplicated any more.
+        self.assertEqual(sorted(rn._name_widgets), [1, 2, 3])
+        self.assertEqual(rn.get_value(), {1: "R1"})
 
     def test_cleaning_section_renders(self):
         # The flat cleaning_reservoirs field became a nested cleaning section;
@@ -2384,7 +2373,6 @@ class TestExperimentDesignTab(unittest.TestCase):
         self.assertIsNotNone(svc.experiment_design)
 
     def test_reservoir_ids_provider_feeds_form(self):
-        from PyQt6.QtWidgets import QComboBox
         from PycroFlow.services import ExperimentService
         from PycroFlow.gui.tabs.experiment_design_tab import (
             ExperimentDesignTab,
@@ -2403,8 +2391,8 @@ class TestExperimentDesignTab(unittest.TestCase):
             ._form
         )
         rn = settings.field_editor("reservoir_names")
-        key_w = rn._rows[0][0]
-        self.assertIsInstance(key_w, QComboBox)
+        # The provider's reservoir ids each get a row in the fixed table.
+        self.assertTrue({1, 2, 3, 4, 5, 6, 7}.issubset(set(rn._name_widgets)))
 
     def test_save_dir_absolute_path_hint(self):
         from PycroFlow.services import ExperimentService
@@ -2476,20 +2464,21 @@ class TestExperimentDesignTab(unittest.TestCase):
         tab.load_design_path(path)
         sections = tab._form.findChildren(_ModelEditor)
         self.assertTrue(sections)
-        # Each section has an arrow toggle, expanded (▾) by default.
+        # Each section has an arrow toggle, COLLAPSED (▸) by default.
         self.assertTrue(all(hasattr(s, "_toggle") for s in sections))
         fluid = tab._form.field_editor("fluid")
+        self.assertEqual(fluid._toggle.arrowType(), Qt.ArrowType.RightArrow)
+        self.assertFalse(fluid._form.isVisibleTo(fluid))
+        # Expanding flips the arrow and shows the body; data is read either way.
+        fluid._toggle.setChecked(True)
         self.assertEqual(fluid._toggle.arrowType(), Qt.ArrowType.DownArrow)
-        # Collapsing flips the arrow and hides the body but keeps the value.
-        # isVisibleTo() reflects the explicit hide without needing show().
+        self.assertTrue(fluid._form.isVisibleTo(fluid))
+        self.assertIn("fluid", tab._form.to_dict())
+        # Collapsing again hides the body but keeps the value.
         fluid._toggle.setChecked(False)
         self.assertEqual(fluid._toggle.arrowType(), Qt.ArrowType.RightArrow)
         self.assertFalse(fluid._form.isVisibleTo(fluid))
         self.assertIn("fluid", tab._form.to_dict())
-        # Re-expanding restores the arrow and the body.
-        fluid._toggle.setChecked(True)
-        self.assertEqual(fluid._toggle.arrowType(), Qt.ArrowType.DownArrow)
-        self.assertTrue(fluid._form.isVisibleTo(fluid))
 
     def test_clear_resets_design_and_form(self):
         from unittest.mock import patch

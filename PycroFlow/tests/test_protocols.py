@@ -638,6 +638,77 @@ class TestReagentVolumes(unittest.TestCase):
     def _types(protocol):
         return [e["$type"] for e in protocol["fluid"]["protocol_entries"]]
 
+    @staticmethod
+    def _topup_design(**topup):
+        from PycroFlow.schemas import validate_experiment_design
+
+        experiment = {
+            "type": "Exchange",
+            "wash_buffer": "Buffer",
+            "imagers": ["I1"],
+        }
+        experiment.update(topup)
+        design = {
+            "base_name": "x",
+            "save_dir": TEST_OUTPUT_DIR,
+            "fluid": {
+                "settings": {
+                    "vol_wash": 200.0,
+                    "vol_reagent": 100.0,
+                    "reservoir_names": {2: "Buffer", 3: "I1"},
+                    "special_names": {},
+                    "experiment": experiment,
+                }
+            },
+            "img": {"settings": {"t_exp": 100.0, "frames": 10}},
+        }
+        design = validate_experiment_design(design).model_dump(by_alias=True)
+        return pprot.ProtocolBuilder().build_protocol(design)
+
+    def test_no_post_run_topup_by_default(self):
+        proto = self._topup_design()  # final_topup defaults off
+        self.assertFalse(
+            any(
+                e["$type"] == "inject" and e.get("extractionfactor") == 0
+                for e in proto["fluid"]["protocol_entries"]
+            )
+        )
+
+    def test_post_run_topup_injects_buffer_and_stays_in(self):
+        from PycroFlow.schemas import check_runnable
+
+        proto = self._topup_design(
+            final_topup=True,
+            final_topup_reservoir="Buffer",
+            final_topup_volume=150.0,
+        )
+        injects = self._injects(proto)
+        last = injects[-1]
+        # Keep-wet top-up: Buffer (res 2), 150 µl, no extraction (stays in).
+        self.assertEqual(last["reservoir_id"], 2)
+        self.assertEqual(last["volume"], 150)
+        self.assertEqual(last.get("extractionfactor"), 0)
+        self.assertEqual(check_runnable(proto), [])
+
+    def test_post_run_topup_defaults_to_wash_buffer_and_volume(self):
+        # No reservoir / volume given -> wash buffer + vol_wash.
+        proto = self._topup_design(final_topup=True)
+        last = self._injects(proto)[-1]
+        self.assertEqual(last["reservoir_id"], 2)  # Buffer
+        self.assertEqual(last["volume"], 200)  # vol_wash
+
+    def test_post_run_final_wash_precedes_topup(self):
+        from PycroFlow.schemas import check_runnable
+
+        proto = self._topup_design(final_topup=True, final_wash=True)
+        # The final wash adds an extra Buffer inject before the keep-wet top-up.
+        buffer_injects = [
+            e for e in self._injects(proto) if e["reservoir_id"] == 2
+        ]
+        self.assertGreaterEqual(len(buffer_injects), 2)
+        self.assertEqual(self._injects(proto)[-1].get("extractionfactor"), 0)
+        self.assertEqual(check_runnable(proto), [])
+
     def test_vol_reagent_is_the_pre_imaging_inject(self):
         protocol = self._exchange(vol_reagent=120.0)
         # I1 is reservoir 3; its main pre-inject carries the vol_reagent volume.
@@ -714,3 +785,92 @@ class TestReagentVolumes(unittest.TestCase):
         )
         # One top-up per acquisition.
         self.assertEqual(n_post, n_acq)
+
+
+class TestAirChase(unittest.TestCase):
+    """Optional air-chase after imager / wash-buffer injections."""
+
+    @staticmethod
+    def _design(**experiment):
+        from PycroFlow.schemas import validate_experiment_design
+
+        exp = {
+            "type": "Exchange",
+            "wash_buffer": "Buffer",
+            # Two rounds, so there is an inter-round wash to chase too.
+            "imagers": ["I1", "I2"],
+        }
+        exp.update(experiment)
+        design = {
+            "base_name": "x",
+            "save_dir": TEST_OUTPUT_DIR,
+            "fluid": {
+                "settings": {
+                    "vol_wash": 200.0,
+                    "vol_reagent": 100.0,
+                    "reservoir_names": {2: "Buffer", 3: "I1", 4: "I2"},
+                    "special_names": {},
+                    "experiment": exp,
+                }
+            },
+            "img": {"settings": {"t_exp": 100.0, "frames": 10}},
+        }
+        design = validate_experiment_design(design).model_dump(by_alias=True)
+        return pprot.ProtocolBuilder().build_protocol(design)
+
+    @staticmethod
+    def _entries(proto):
+        return proto["fluid"]["protocol_entries"]
+
+    def test_no_air_chase_by_default(self):
+        proto = self._design()
+        self.assertNotIn(
+            "air_chase", [e["$type"] for e in self._entries(proto)]
+        )
+
+    def test_air_chase_imager_follows_each_imager_inject(self):
+        proto = self._design(air_chase_imager=True)
+        entries = self._entries(proto)
+        # Each imager inject (reservoir 3/4) is immediately followed by a chase.
+        chases_after_imager = 0
+        for i, e in enumerate(entries[:-1]):
+            if e["$type"] == "inject" and e["reservoir_id"] in (3, 4):
+                if entries[i + 1]["$type"] == "air_chase":
+                    chases_after_imager += 1
+        self.assertEqual(chases_after_imager, 2)  # one per imager round
+        # No buffer chase was added (buffer flag off): every chase follows an
+        # imager inject, so the chase count equals the imager-chase count.
+        self.assertEqual(
+            [e["$type"] for e in entries].count("air_chase"),
+            chases_after_imager,
+        )
+
+    def test_air_chase_precedes_the_imaging_wait(self):
+        # The chase must run before the fluid 'done flushing' signal so imaging
+        # waits for the reagent to be fully delivered.
+        proto = self._design(air_chase_imager=True)
+        types = [e["$type"] for e in self._entries(proto)]
+        first_chase = types.index("air_chase")
+        # the signal that releases imaging comes after the chase
+        self.assertIn("signal", types[first_chase:])
+
+    def test_air_chase_buffer_follows_wash_injects(self):
+        proto = self._design(air_chase_buffer=True)
+        entries = self._entries(proto)
+        chases_after_buffer = 0
+        for i, e in enumerate(entries[:-1]):
+            if e["$type"] == "inject" and e["reservoir_id"] == 2:
+                if entries[i + 1]["$type"] == "air_chase":
+                    chases_after_buffer += 1
+        self.assertGreaterEqual(chases_after_buffer, 1)
+        # Imager injects were NOT chased (imager flag off).
+        for i, e in enumerate(entries[:-1]):
+            if e["$type"] == "inject" and e["reservoir_id"] in (3, 4):
+                self.assertNotEqual(entries[i + 1]["$type"], "air_chase")
+
+    def test_air_chase_entries_validate(self):
+        from PycroFlow.schemas import check_runnable
+
+        proto = self._design(air_chase_imager=True, air_chase_buffer=True)
+        self.assertIn("air_chase", [e["$type"] for e in self._entries(proto)])
+        self.assertEqual(check_runnable(proto), [])

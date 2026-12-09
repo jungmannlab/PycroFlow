@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.13] - 2026-12-09
+
+### Changed
+
+- **Experiment-Design editor usability.** Nested design sections now start
+  **collapsed** so the form opens compact and you expand only what you edit.
+  The Fluid settings' **reservoir names** editor was redesigned: instead of a
+  free-text ID column that could be typed out of order or mistyped, it now shows
+  **one row per reservoir wired in the setup** — you simply type a name next to
+  the reservoirs you use, and un-named reservoirs behave exactly as unmentioned
+  ones do (ignored). The imager/buffer dropdowns still refresh live as you name
+  reservoirs.
+
+### Added
+
+- **Optional air-chase reagent-saver.** An Exchange design can now chase each
+  imager (`air_chase_imager`) and/or wash-buffer (`air_chase_buffer`) injection
+  with a plug of air drawn from an air-filled container, pushing the reagent
+  left in the shared tubing into the sample instead of wasting it on the next
+  flush — so less imager/buffer is needed per round. The air volume matches the
+  pump-to-needle tubing dead-volume (resolved from the setup's tubing at run
+  time), so the air stops at the needle and never enters the chamber. Requires
+  an `air` entry in the microscope setup's `fluid.special_names` wired to the
+  air container's manifold position; without it the chase is skipped (logged).
+  Off by default — existing protocols are unchanged.
+- **Optional post-run buffer top-up (keep the sample wet).** An Exchange design
+  can now inject buffer into the sample after the run finishes, so it doesn't
+  dry out before you return. New Experiment-Design fields: `final_topup` (on/off),
+  `final_wash` (wash once more with the wash buffer first), `final_topup_reservoir`
+  (defaults to the wash buffer), and `final_topup_volume` (defaults to the wash
+  volume). The top-up is injected **without extraction** so the buffer stays in
+  the chamber. Off by default — default protocols are unchanged.
+
+### Fixed
+
+- **picasso-workflow `src_loc.yaml` now loads in the GUI (dataset table was
+  empty).** The export wrote the datasets as a YAML **list**
+  (`[{'#tags': …, 'filepath': …}]`), but the picasso-workflow GUI's folder
+  loader requires a bare **dict** (`isinstance(yaml.safe_load(f), dict)`) and
+  silently ignores a list — so the workflow modules loaded but the input files
+  didn't. `src_loc.yaml` is now written as the bare datasets mapping, matching
+  what `picasso.io.save_info(path, [datasets])` produces.
+
 ## [0.3.12] - 2026-12-08
 
 ### Fixed

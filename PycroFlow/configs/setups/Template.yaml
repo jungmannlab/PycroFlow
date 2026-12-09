@@ -52,9 +52,13 @@ fluid:
   # Fixed hardware roles: which manifold position holds the flush buffer and
   # the water/cleaning tank. Enables flush/fill/clean right after Connect; a
   # design's special_names may override these. Adjust to your rig's wiring.
+  # Optional 'air': the manifold position of an air-filled container, used by
+  # the Experiment Design's air-chase reagent-saver (air_chase_imager /
+  # air_chase_buffer). Wire it like any reservoir below and uncomment here.
   special_names:
     flushbuffer_a: 7
     h2o: 16
+    # air: 6              # air-filled container for the air-chase reagent-saver
   reservoirs:           # PLACEHOLDER wiring — each reservoir id -> valve positions
     - {id: 1, valve_pos: {3: 2, 1: in}}
     - {id: 2, valve_pos: {3: 3, 1: in}}

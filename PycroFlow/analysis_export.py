@@ -122,8 +122,16 @@ def aggregation_modules(sgl_modules=None):
 
 
 def src_loc_info(tags, filepaths):
-    """The ``src_loc.yaml`` content: a one-element list of the datasets dict."""
-    return [{"#tags": list(tags), "filepath": list(filepaths)}]
+    """The ``src_loc.yaml`` content: the datasets dict.
+
+    This must be a **bare mapping** (``{'#tags': [...], 'filepath': [...]}``),
+    NOT a list — that's what ``picasso.io.save_info(path, [datasets])`` writes
+    (each info dict as its own YAML document, so a single ``[datasets]`` is one
+    bare-dict document). The picasso-workflow GUI's folder loader requires
+    ``isinstance(yaml.safe_load(f), dict)`` and silently ignores a list, so a
+    list left the dataset table empty ("the files don't load").
+    """
+    return {"#tags": list(tags), "filepath": list(filepaths)}
 
 
 def _render_assignment(name, obj):
@@ -365,7 +373,10 @@ def write_analysis_folder(
         os.path.join(out_dir, "src_loc.yaml"), "w", encoding="utf-8"
     ) as f:
         yaml.safe_dump(
-            src_loc_info(tags, filepaths), f, default_flow_style=False
+            src_loc_info(tags, filepaths),
+            f,
+            default_flow_style=False,
+            sort_keys=False,
         )
     logger.info(
         "analysis export: wrote picasso-workflow folder -> {} "

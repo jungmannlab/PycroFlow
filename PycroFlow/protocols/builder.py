@@ -473,6 +473,7 @@ class ProtocolBuilder:
         readable_name=None,
         img_wait=True,
         illu_wait=False,
+        air_chase=False,
     ):
         """Flush liquid through the sample chamber.
 
@@ -503,6 +504,11 @@ class ProtocolBuilder:
         illu_wait : bool
             Whether the illumination system should wait for this step to
             finish.
+        air_chase : bool
+            After the reagent is injected, chase the tubing with air so the
+            reagent left in the line is pushed into the sample instead of
+            wasted (see :meth:`create_step_air_chase`). The chase runs before
+            any incubation/signal, so imaging still waits for it.
         """
         if washing:
             vol = volumes["vol_wash"]
@@ -536,6 +542,8 @@ class ProtocolBuilder:
                 reservoir_id=res_idcs[reagent],
                 delay=wait_after_pickup,
             )
+        if air_chase:
+            self.create_step_air_chase()
         if t_incubate > 0:
             self.create_step_incubate(t_incubate)
         if unique_name is not None:
@@ -728,6 +736,13 @@ class ProtocolBuilder:
         # res_idcs = {name: nr - 1 for nr, name in reservoirs.items()}
         res_idcs = {name: nr for nr, name in reservoirs.items()}
 
+        # Reagent-saver: optionally chase each imager / wash-buffer injection
+        # with a plug of air (resolved against the setup's 'air' reservoir at
+        # execution time) so the reagent left in the shared tubing is pushed
+        # into the sample instead of wasted. Off unless the design opts in.
+        air_chase_imager = bool(experiment.get("air_chase_imager"))
+        air_chase_buffer = bool(experiment.get("air_chase_buffer"))
+
         # Optional concurrent wash/flush monitoring (watch each injection live).
         monitor_fluid = bool(experiment.get("monitor_fluid"))
         fluid_params = config["fluid"].get("parameters") or {}
@@ -792,6 +807,7 @@ class ProtocolBuilder:
                 readable_name=imager,
                 img_wait=True,
                 illu_wait=True,
+                air_chase=air_chase_buffer,
             )
             # check dark frames (skipped when 'darkframes' is left empty)
             if darkimgsttg:
@@ -843,6 +859,7 @@ class ProtocolBuilder:
                 readable_name=imager,
                 img_wait=True,
                 illu_wait=True,
+                air_chase=air_chase_imager,
             )
             self.create_stepset_acquisition(
                 illusttg,
@@ -879,6 +896,7 @@ class ProtocolBuilder:
                     readable_name=imager,
                     img_wait=True,
                     illu_wait=True,
+                    air_chase=air_chase_buffer,
                 )
                 if darkimgsttg:
                     self.create_stepset_acquisition(
@@ -896,6 +914,45 @@ class ProtocolBuilder:
                     if illusttg["lasers_off_finally"]:
                         self.create_step_laserenable("all", False)
                         self.create_step_setshutter(state=False)
+
+        # Optional post-run keep-alive: once imaging is done, wash the sample
+        # (optional) and inject buffer so it does not dry out before the
+        # operator returns. Fluid-only — no imaging/illu coordination follows.
+        if experiment.get("final_topup"):
+            if experiment.get("final_wash"):
+                self.create_stepset_flush(
+                    volumes,
+                    res_idcs,
+                    wait_after_pickup,
+                    reagent=washbuf,
+                    washing=True,
+                    unique_name="final-wash",
+                    readable_name="final wash",
+                    img_wait=False,
+                    illu_wait=False,
+                    air_chase=air_chase_buffer,
+                )
+            topup_res = experiment.get("final_topup_reservoir") or washbuf
+            topup_vol = (
+                experiment.get("final_topup_volume") or volumes["vol_wash"]
+            )
+            if topup_res in res_idcs and topup_vol:
+                # extractionfactor=0: keep the buffer IN the chamber (do not
+                # pump it back out) so the sample stays wet. (``round`` is the
+                # loop index here — shadows the builtin — so avoid round().)
+                self.create_step_inject(
+                    volume=int(topup_vol),
+                    reservoir_id=res_idcs[topup_res],
+                    delay=wait_after_pickup,
+                    extractionfactor=0,
+                )
+            elif topup_res not in res_idcs:
+                logger.warning(
+                    "final top-up reservoir {!r} is not in the design's "
+                    "reservoirs; skipping the post-run top-up.".format(
+                        topup_res
+                    )
+                )
 
         return self.steps, self.reservoir_vols
 
@@ -1639,6 +1696,23 @@ class ProtocolBuilder:
         """
         timeout = t_incu * 60
         self.steps["fluid"].append({"$type": "incubate", "duration": timeout})
+
+    def create_step_air_chase(self):
+        """Create an air-chase step (reagent-saver).
+
+        Pushes the reagent left in the shared tubing into the sample with a
+        plug of air, so it is delivered instead of wasted on the next flush.
+        The step carries no reservoir id or volume: both are hardware
+        properties the fluid system resolves at execution time (the
+        ``special_names['air']`` reservoir and the pump-to-needle tubing
+        dead-volume). A system with no ``'air'`` reservoir skips it.
+
+        Returns
+        -------
+        step : dict
+            The step configuration.
+        """
+        self.steps["fluid"].append({"$type": "air_chase"})
 
     def create_step_pumpout(self, volume, extractionfactor=None):
         """Create a step to pump out only.

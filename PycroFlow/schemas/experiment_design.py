@@ -195,6 +195,44 @@ class ExchangeExperiment(BaseModel):
         tooltip="Extra seconds of monitoring beyond the estimated fluid-step "
         "duration, so the movie safely covers the whole injection.",
     )
+    air_chase_imager: bool = _field(
+        False,
+        tooltip="Reagent-saver: after injecting each imager, chase the tubing "
+        "with a plug of air (from the setup's 'air' reservoir) so the imager "
+        "left in the line is pushed into the sample instead of wasted. The air "
+        "volume matches the tubing dead-volume from the pump to the sample "
+        "needle, so no air reaches the chamber. Requires an 'air' reservoir "
+        "wired in the microscope setup; otherwise the chase is skipped.",
+    )
+    air_chase_buffer: bool = _field(
+        False,
+        tooltip="Air-chase after each wash-buffer injection too (see "
+        "'air chase imager'). Saves wash buffer the same way.",
+    )
+    final_topup: bool = _field(
+        False,
+        tooltip="After the run finishes, inject buffer into the sample so it "
+        "doesn't dry out before you get back to it.",
+    )
+    final_wash: bool = _field(
+        False,
+        tooltip="Wash the sample with the wash buffer once more before the "
+        "final top-up (only used when 'final topup' is on).",
+    )
+    final_topup_reservoir: Optional[str] = _field(
+        None,
+        choices_from="reservoir_names",
+        allow_none=True,
+        tooltip="Reservoir to top up the sample from (defaults to the wash "
+        "buffer when left empty).",
+    )
+    final_topup_volume: Optional[float] = _unit(
+        None,
+        unit="µl",
+        tooltip="Volume of buffer to inject at the end (defaults to the wash "
+        "volume when left empty). Injected without extraction so it stays in "
+        "the chamber.",
+    )
 
     def design_warnings(self):
         """Soft, non-blocking design warnings for this Exchange experiment.
@@ -420,15 +458,18 @@ class FluidSettings(BaseModel):
 
     model_config = _CFG
     reservoir_names: Dict[int, str] = _field(
-        key_choices_from="reservoir_ids",
+        # One fixed row per reservoir wired in the setup (in id order); name the
+        # ones you use, leave the rest blank — a blank name behaves exactly like
+        # a reservoir not listed at all. Replaces the old free-form add/remove
+        # table where ids could be out of order or duplicated.
+        rows_from="reservoir_ids",
         columns=["Reservoir ID", "Name"],
         # The names defined here populate the imager/buffer dropdowns; publish
         # them live so those dropdowns update as the table is edited.
         provides="reservoir_names",
-        tooltip="Map each reservoir id (a physical valve / multiplexer "
-        "position wired in the setup) to a friendly name. Every "
-        "imager/buffer/adapter field elsewhere in the design picks from "
-        "these names.",
+        tooltip="Name the reservoirs you use (one row per setup reservoir). "
+        "Every imager/buffer/adapter field elsewhere in the design picks from "
+        "these names; un-named reservoirs are ignored.",
     )
     # Stored name -> id, but displayed (ID, name) for consistency with
     # reservoir_names (display_value_first swaps the columns; the id column

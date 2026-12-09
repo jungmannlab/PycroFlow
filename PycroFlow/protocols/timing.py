@@ -54,6 +54,13 @@ DEFAULT_ACQUIRE_SETUP_S = 2.0
 #: Camera readout/transfer per frame *beyond* the exposure time.
 #: Override: ``est_frame_overhead``.
 DEFAULT_FRAME_OVERHEAD_S = 0.09
+#: Nominal air-chase volume (µl) for the OVERALL duration estimate only. An
+#: ``air_chase`` entry carries no volume — the real value is the pump-to-needle
+#: tubing dead-volume, which only the fluid system (with the setup's tubing)
+#: can resolve, and it drives the live per-step bar. This nominal lets the
+#: run-level estimate account for the chase instead of stalling-then-jumping.
+#: Override per setup: ``est_air_chase_volume``.
+DEFAULT_AIR_CHASE_VOLUME_UL = 400.0
 
 
 def _param(parameters, key, default):
@@ -129,6 +136,18 @@ def estimate_entry_duration(entry, parameters=None, positions=1):
             seconds += _param(
                 parameters, "est_pumpout_overhead", DEFAULT_PUMPOUT_OVERHEAD_S
             )
+        return max(seconds, 0.0)
+    if type_ == "air_chase":
+        velocity = entry.get("velocity") or parameters.get("max_velocity")
+        if not velocity:
+            return 0.0
+        vol = _param(
+            parameters, "est_air_chase_volume", DEFAULT_AIR_CHASE_VOLUME_UL
+        )
+        seconds = 120.0 * float(vol) / float(velocity)
+        seconds += _param(
+            parameters, "est_inject_overhead", DEFAULT_INJECT_OVERHEAD_S
+        )
         return max(seconds, 0.0)
     return 0.0
 
