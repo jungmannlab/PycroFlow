@@ -1078,7 +1078,12 @@ class LegacyArchitecture(AbstractSystem):
                 self.protocol[i].get("$type"),
             )
         try:
-            if self.parameters["mode"] == "tubing_stack":
+            if self.protocol[i].get("$type") == "air_chase":
+                # Mode-independent: an air-chase injects a fixed air volume from
+                # the 'air' reservoir, so it bypasses the tubing-stack / ignore
+                # routing (there is no per-reservoir pickup to stack).
+                self.execute_single_protocol_entry(i)
+            elif self.parameters["mode"] == "tubing_stack":
                 if (self.last_protocol_entry != i - 1) or (i == 0):
                     self._assemble_tubing_stack(i)
                 ef = self._entry_extractionfactor(self.protocol[i])
@@ -1127,9 +1132,16 @@ class LegacyArchitecture(AbstractSystem):
             Estimated duration in seconds, or ``None``.
         """
         type_ = pentry.get("$type")
-        if type_ not in ("inject", "pump_out"):
+        if type_ not in ("inject", "pump_out", "air_chase"):
             return None
-        vol = pentry.get("volume")
+        if type_ == "air_chase":
+            # Volume is the pump-to-needle tubing dead-volume, resolved here
+            # (the entry carries none). Skip if there is no air reservoir.
+            if self.special_names.get("air") is None:
+                return None
+            vol = self._vol_pump_a_to_inlet()
+        else:
+            vol = pentry.get("volume")
         velocity = pentry.get("velocity") or self.parameters.get(
             "max_velocity"
         )
@@ -1205,9 +1217,39 @@ class LegacyArchitecture(AbstractSystem):
                 "waste",
                 self._entry_extractionfactor(pentry) * pentry["volume"],
             )
+        if pentry["$type"] == "air_chase":
+            self._air_chase(velocity)
 
         # tubing full of buffer, cannot simply proceed
         self.last_protocol_entry = -1
+
+    def _air_chase(self, velocity=None):
+        """Chase the shared tubing with air to deliver the reagent in it.
+
+        Aspirates ``_vol_pump_a_to_inlet()`` of air from the ``special_names``
+        ``'air'`` reservoir and dispenses it into the sample with no extraction
+        (``extractionfactor=0``), so the reagent sitting in the pump-to-needle
+        tubing is pushed into the chamber instead of wasted. The air volume
+        stops at the needle, so no air enters the sample. A no-op (logged) when
+        the setup wires no ``'air'`` reservoir.
+
+        Parameters
+        ----------
+        velocity : float or None
+            Pump velocity; defaults to ``parameters['max_velocity']``.
+        """
+        air_id = self.special_names.get("air")
+        if air_id is None:
+            logger.warning(
+                "air_chase step requested but the setup wires no 'air' "
+                "reservoir (special_names['air']); skipping the chase."
+            )
+            return
+        air_vol = self._vol_pump_a_to_inlet()
+        self._set_valves(air_id)
+        self._inject(air_vol, velocity, delay=0, extractionfactor=0)
+        # Air is free: record usage for bookkeeping, no waste (no extraction).
+        self._record_used(air_id, air_vol)
 
     def deliver_fluid(self, reservoir_id, volume):
         """Deliver fluid to the sample without regard to the protocol."""
@@ -2015,6 +2057,16 @@ class LegacyArchitecture(AbstractSystem):
         vol_res_pump_a = self.tubing_config.get_reservoir_to_pump(
             reservoir_id, "a"
         )
+        return vol_res_pump_a + self._vol_pump_a_to_inlet()
+
+    def _vol_pump_a_to_inlet(self):
+        """Tubing dead-volume from pump_a to the sample inlet needle.
+
+        The shared downstream segment every reagent travels through (pump_a →
+        valve_flush → sample, or pump_a → sample when there is no flush valve).
+        This is the volume an air-chase fills so the reagent sitting in it is
+        pushed into the sample without any air reaching the chamber.
+        """
         if self.valve_flush:
             vol_pump_a_valveflush = self.tubing_config.get(
                 "pump_a", "valve_flush"
@@ -2022,10 +2074,8 @@ class LegacyArchitecture(AbstractSystem):
             vol_valveflush_inlet = self.tubing_config.get(
                 "valve_flush", "sample"
             )
-            vol_pump_a_inlet = vol_pump_a_valveflush + vol_valveflush_inlet
-        else:
-            vol_pump_a_inlet = self.tubing_config.get("pump_a", "sample")
-        return vol_res_pump_a + vol_pump_a_inlet
+            return vol_pump_a_valveflush + vol_valveflush_inlet
+        return self.tubing_config.get("pump_a", "sample")
 
     def _set_valves(self, reservoir_id):
         """Set the valves to access the specified reservoir."""

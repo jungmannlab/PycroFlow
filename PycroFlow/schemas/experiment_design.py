@@ -195,6 +195,20 @@ class ExchangeExperiment(BaseModel):
         tooltip="Extra seconds of monitoring beyond the estimated fluid-step "
         "duration, so the movie safely covers the whole injection.",
     )
+    air_chase_imager: bool = _field(
+        False,
+        tooltip="Reagent-saver: after injecting each imager, chase the tubing "
+        "with a plug of air (from the setup's 'air' reservoir) so the imager "
+        "left in the line is pushed into the sample instead of wasted. The air "
+        "volume matches the tubing dead-volume from the pump to the sample "
+        "needle, so no air reaches the chamber. Requires an 'air' reservoir "
+        "wired in the microscope setup; otherwise the chase is skipped.",
+    )
+    air_chase_buffer: bool = _field(
+        False,
+        tooltip="Air-chase after each wash-buffer injection too (see "
+        "'air chase imager'). Saves wash buffer the same way.",
+    )
     final_topup: bool = _field(
         False,
         tooltip="After the run finishes, inject buffer into the sample so it "

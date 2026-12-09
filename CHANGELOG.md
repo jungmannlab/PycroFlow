@@ -20,6 +20,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Optional air-chase reagent-saver.** An Exchange design can now chase each
+  imager (`air_chase_imager`) and/or wash-buffer (`air_chase_buffer`) injection
+  with a plug of air drawn from an air-filled container, pushing the reagent
+  left in the shared tubing into the sample instead of wasting it on the next
+  flush — so less imager/buffer is needed per round. The air volume matches the
+  pump-to-needle tubing dead-volume (resolved from the setup's tubing at run
+  time), so the air stops at the needle and never enters the chamber. Requires
+  an `air` entry in the microscope setup's `fluid.special_names` wired to the
+  air container's manifold position; without it the chase is skipped (logged).
+  Off by default — existing protocols are unchanged.
 - **Optional post-run buffer top-up (keep the sample wet).** An Exchange design
   can now inject buffer into the sample after the run finishes, so it doesn't
   dry out before you return. New Experiment-Design fields: `final_topup` (on/off),

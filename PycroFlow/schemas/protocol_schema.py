@@ -81,6 +81,20 @@ class PumpOutEntry(BaseModel):
     volume: float
 
 
+class AirChaseEntry(BaseModel):
+    """Air-chase step: push the reagent sitting in the shared tubing into the
+    sample with a plug of air, so it is delivered instead of wasted.
+
+    Carries no reservoir id or volume: both are hardware properties resolved at
+    execution time by the fluid system (the ``special_names['air']`` reservoir
+    and the pump-to-needle tubing dead-volume). Emitted by ``ProtocolBuilder``
+    only when the design opts in (``air_chase_imager`` / ``air_chase_buffer``).
+    """
+
+    model_config = _ENTRY_CONFIG
+    kind: Literal["air_chase"] = Field(alias="$type")
+
+
 class AwaitAcquisitionEntry(BaseModel):
     model_config = _ENTRY_CONFIG
     kind: Literal["await_acquisition"] = Field(alias="$type")
@@ -161,6 +175,7 @@ ProtocolEntry = Annotated[
         IncubateEntry,
         FlushEntry,
         PumpOutEntry,
+        AirChaseEntry,
         AwaitAcquisitionEntry,
         SignalEntry,
         WaitForSignalEntry,

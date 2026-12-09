@@ -785,3 +785,92 @@ class TestReagentVolumes(unittest.TestCase):
         )
         # One top-up per acquisition.
         self.assertEqual(n_post, n_acq)
+
+
+class TestAirChase(unittest.TestCase):
+    """Optional air-chase after imager / wash-buffer injections."""
+
+    @staticmethod
+    def _design(**experiment):
+        from PycroFlow.schemas import validate_experiment_design
+
+        exp = {
+            "type": "Exchange",
+            "wash_buffer": "Buffer",
+            # Two rounds, so there is an inter-round wash to chase too.
+            "imagers": ["I1", "I2"],
+        }
+        exp.update(experiment)
+        design = {
+            "base_name": "x",
+            "save_dir": TEST_OUTPUT_DIR,
+            "fluid": {
+                "settings": {
+                    "vol_wash": 200.0,
+                    "vol_reagent": 100.0,
+                    "reservoir_names": {2: "Buffer", 3: "I1", 4: "I2"},
+                    "special_names": {},
+                    "experiment": exp,
+                }
+            },
+            "img": {"settings": {"t_exp": 100.0, "frames": 10}},
+        }
+        design = validate_experiment_design(design).model_dump(by_alias=True)
+        return pprot.ProtocolBuilder().build_protocol(design)
+
+    @staticmethod
+    def _entries(proto):
+        return proto["fluid"]["protocol_entries"]
+
+    def test_no_air_chase_by_default(self):
+        proto = self._design()
+        self.assertNotIn(
+            "air_chase", [e["$type"] for e in self._entries(proto)]
+        )
+
+    def test_air_chase_imager_follows_each_imager_inject(self):
+        proto = self._design(air_chase_imager=True)
+        entries = self._entries(proto)
+        # Each imager inject (reservoir 3/4) is immediately followed by a chase.
+        chases_after_imager = 0
+        for i, e in enumerate(entries[:-1]):
+            if e["$type"] == "inject" and e["reservoir_id"] in (3, 4):
+                if entries[i + 1]["$type"] == "air_chase":
+                    chases_after_imager += 1
+        self.assertEqual(chases_after_imager, 2)  # one per imager round
+        # No buffer chase was added (buffer flag off): every chase follows an
+        # imager inject, so the chase count equals the imager-chase count.
+        self.assertEqual(
+            [e["$type"] for e in entries].count("air_chase"),
+            chases_after_imager,
+        )
+
+    def test_air_chase_precedes_the_imaging_wait(self):
+        # The chase must run before the fluid 'done flushing' signal so imaging
+        # waits for the reagent to be fully delivered.
+        proto = self._design(air_chase_imager=True)
+        types = [e["$type"] for e in self._entries(proto)]
+        first_chase = types.index("air_chase")
+        # the signal that releases imaging comes after the chase
+        self.assertIn("signal", types[first_chase:])
+
+    def test_air_chase_buffer_follows_wash_injects(self):
+        proto = self._design(air_chase_buffer=True)
+        entries = self._entries(proto)
+        chases_after_buffer = 0
+        for i, e in enumerate(entries[:-1]):
+            if e["$type"] == "inject" and e["reservoir_id"] == 2:
+                if entries[i + 1]["$type"] == "air_chase":
+                    chases_after_buffer += 1
+        self.assertGreaterEqual(chases_after_buffer, 1)
+        # Imager injects were NOT chased (imager flag off).
+        for i, e in enumerate(entries[:-1]):
+            if e["$type"] == "inject" and e["reservoir_id"] in (3, 4):
+                self.assertNotEqual(entries[i + 1]["$type"], "air_chase")
+
+    def test_air_chase_entries_validate(self):
+        from PycroFlow.schemas import check_runnable
+
+        proto = self._design(air_chase_imager=True, air_chase_buffer=True)
+        self.assertIn("air_chase", [e["$type"] for e in self._entries(proto)])
+        self.assertEqual(check_runnable(proto), [])

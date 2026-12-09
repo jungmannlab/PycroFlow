@@ -178,6 +178,39 @@ class LegacyArchitectureTest(unittest.TestCase):
         # tubing_stack records the last executed entry
         self.assertEqual(self.la.last_protocol_entry, 0)
 
+    # --- air chase -------------------------------------------------------
+
+    def _assign_air_chase(self):
+        self.la._assign_protocol(
+            {
+                "parameters": dict(PARAMETERS),
+                "protocol_entries": [{"$type": "air_chase"}],
+            }
+        )
+
+    def test_air_chase_injects_pump_to_needle_deadvolume(self):
+        # pump_a->valve_flush (50) + valve_flush->sample (0) = 50 µl of air.
+        self.assertEqual(self.la._vol_pump_a_to_inlet(), 50)
+        # Fresh dict (don't mutate the shared SYSTEM_CONFIG in place).
+        self.la.special_names = dict(self.la.special_names, air=1)  # res 1=air
+        self.la.parameters["mode"] = "tubing_ignore"
+        self._assign_air_chase()
+        self.la.execute_protocol_entry(0)
+        # The air reservoir is drawn by exactly the dead-volume...
+        self.assertEqual(self.la.reservoir_used.get(1), 50)
+        # ...and the chase does NOT extract (extractionfactor=0): no waste.
+        self.assertEqual(self.la.waste_used, {})
+
+    def test_air_chase_without_air_reservoir_is_skipped(self):
+        # Default special_names has no 'air' -> the step is a logged no-op.
+        self.assertNotIn("air", self.la.special_names)
+        self.la.parameters["mode"] = "tubing_ignore"
+        self._assign_air_chase()
+        before = len(self.fake.command_log)
+        self.la.execute_protocol_entry(0)  # must not raise
+        self.assertEqual(len(self.fake.command_log), before)
+        self.assertEqual(self.la.reservoir_used, {})
+
     def test_execute_single_protocol_entry_pump_out(self):
         self.la.protocol = [{"$type": "pump_out", "volume": 50}]
         self.la.parameters["mode"] = "tubing_ignore"
