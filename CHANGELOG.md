@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Optional post-run buffer top-up (keep the sample wet).** An Exchange design
+  can now inject buffer into the sample after the run finishes, so it doesn't
+  dry out before you return. New Experiment-Design fields: `final_topup` (on/off),
+  `final_wash` (wash once more with the wash buffer first), `final_topup_reservoir`
+  (defaults to the wash buffer), and `final_topup_volume` (defaults to the wash
+  volume). The top-up is injected **without extraction** so the buffer stays in
+  the chamber. Off by default — default protocols are unchanged.
+
 ### Fixed
 
 - **picasso-workflow `src_loc.yaml` now loads in the GUI (dataset table was
