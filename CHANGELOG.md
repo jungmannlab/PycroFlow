@@ -28,6 +28,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   volume). The top-up is injected **without extraction** so the buffer stays in
   the chamber. Off by default — default protocols are unchanged.
 
+### Fixed
+
+- **picasso-workflow `src_loc.yaml` now loads in the GUI (dataset table was
+  empty).** The export wrote the datasets as a YAML **list**
+  (`[{'#tags': …, 'filepath': …}]`), but the picasso-workflow GUI's folder
+  loader requires a bare **dict** (`isinstance(yaml.safe_load(f), dict)`) and
+  silently ignores a list — so the workflow modules loaded but the input files
+  didn't. `src_loc.yaml` is now written as the bare datasets mapping, matching
+  what `picasso.io.save_info(path, [datasets])` produces.
+
 ## [0.3.12] - 2026-12-08
 
 ### Fixed
