@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Experiment-Design editor usability.** Nested design sections now start
+  **collapsed** so the form opens compact and you expand only what you edit.
+  The Fluid settings' **reservoir names** editor was redesigned: instead of a
+  free-text ID column that could be typed out of order or mistyped, it now shows
+  **one row per reservoir wired in the setup** — you simply type a name next to
+  the reservoirs you use, and un-named reservoirs behave exactly as unmentioned
+  ones do (ignored). The imager/buffer dropdowns still refresh live as you name
+  reservoirs.
+
 ### Added
 
 - **Optional post-run buffer top-up (keep the sample wet).** An Exchange design
