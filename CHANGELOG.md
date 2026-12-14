@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Run Sequence tab is now vertically resizable.** The per-subsystem step
+  lists and the "Step parameters" box sit in a draggable vertical splitter, so
+  growing the tab (or dragging the handle) enlarges the step lists instead of
+  only the parameters box. Neither pane can collapse to zero.
+
 ### Fixed
 
 - **MM live-preview teardown now completes before a run acquires.** Starting a
