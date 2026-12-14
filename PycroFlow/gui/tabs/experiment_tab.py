@@ -31,6 +31,7 @@ from PyQt6.QtWidgets import (
     QFileDialog,
     QInputDialog,
     QGroupBox,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QMessageBox,
@@ -343,6 +344,17 @@ class ExperimentTab(YamlDropMixin, QWidget):
         steps_head.addStretch()
         steps_layout.addLayout(steps_head)
 
+        # The step lists (with their edit toolbar) and the parameters box sit
+        # in a vertical splitter so the operator can resize BOTH: dragging the
+        # handle grows the step lists at the expense of the parameters box (or
+        # vice versa), instead of the parameters box's table eating every extra
+        # pixel of height.
+        splitter = QSplitter(Qt.Orientation.Vertical)
+
+        lists_pane = QWidget()
+        lists_pane_layout = QVBoxLayout(lists_pane)
+        lists_pane_layout.setContentsMargins(0, 0, 0, 0)
+
         lists_row = QHBoxLayout()
         self.step_lists = {}
         for system in _SYSTEMS:
@@ -352,7 +364,7 @@ class ExperimentTab(YamlDropMixin, QWidget):
             self.step_lists[system] = lst
             col.addWidget(lst)
             lists_row.addLayout(col, 1)
-        steps_layout.addLayout(lists_row, 1)
+        lists_pane_layout.addLayout(lists_row, 1)
 
         # --- sequence edit toolbar (operates on the selected step/list)
         edit_row = QHBoxLayout()
@@ -374,11 +386,12 @@ class ExperimentTab(YamlDropMixin, QWidget):
         ):
             edit_row.addWidget(b)
         edit_row.addStretch()
-        steps_layout.addLayout(edit_row)
+        lists_pane_layout.addLayout(edit_row)
         # Inline (non-blocking) consistency feedback after an edit.
         self.consistency_label = QLabel("")
         self.consistency_label.setWordWrap(True)
-        steps_layout.addWidget(self.consistency_label)
+        lists_pane_layout.addWidget(self.consistency_label)
+        splitter.addWidget(lists_pane)
 
         params_box = QGroupBox("Step parameters (editable)")
         params_layout = QVBoxLayout(params_box)
@@ -392,7 +405,15 @@ class ExperimentTab(YamlDropMixin, QWidget):
         self.apply_btn = QPushButton("Apply changes")
         self.apply_btn.setEnabled(False)
         params_layout.addWidget(self.apply_btn)
-        steps_layout.addWidget(params_box)
+        splitter.addWidget(params_box)
+
+        # Extra height goes to the step lists by default; neither pane may
+        # collapse to zero, so a drag can always bring either back.
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 0)
+        splitter.setCollapsible(0, False)
+        splitter.setCollapsible(1, False)
+        steps_layout.addWidget(splitter, 1)
 
         layout.addWidget(steps_box, 1)
 
