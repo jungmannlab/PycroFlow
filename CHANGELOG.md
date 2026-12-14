@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lists and the "Step parameters" box sit in a draggable vertical splitter, so
   growing the tab (or dragging the handle) enlarges the step lists instead of
   only the parameters box. Neither pane can collapse to zero.
+- **Rounds are named consistently with the design.** When an Exchange design
+  declares an `initial_imager` (already in the sample, imaged first), the round
+  selectors — "Start at round…" and the Run Sequence "Go to" dropdown — now
+  label it **"Initial imager round"** and number the exchange rounds from 1
+  ("Round 1", "Round 2", …), instead of counting the pre-loaded imager as
+  "Round 1". Designs without an initial imager are unchanged ("Round 1",
+  "Round 2", …). Removes the off-by-one when picking where to resume a run.
 
 ### Fixed
 

@@ -3883,6 +3883,25 @@ class TestGotoMajorStep(unittest.TestCase):
         self.assertIn("Round 2", items[2])
         self.assertTrue(tab.goto_combo.isEnabled())
 
+    def test_combo_labels_initial_imager_round(self):
+        """When the design declares a pre-loaded initial imager, the first
+        round is labelled "Initial imager round" and the exchange rounds
+        number from 1 — only the labels change, not the round indices."""
+        tab = self._tab()
+        tab._service.experiment_design = {
+            "fluid": {"settings": {"experiment": {"initial_imager": "A"}}}
+        }
+        tab._populate_steps()
+        items = [
+            tab.goto_combo.itemText(i) for i in range(tab.goto_combo.count())
+        ]
+        self.assertEqual(items[0], "Start of run")
+        self.assertTrue(items[1].startswith("Initial imager round"))
+        self.assertTrue(items[2].startswith("Round 1"))
+        # Round indices (combo item data) are unchanged — labels only.
+        self.assertEqual(tab.goto_combo.itemData(1), 0)
+        self.assertEqual(tab.goto_combo.itemData(2), 1)
+
     def test_selecting_round_centres_on_imager_injection(self):
         """Round N lands on its imager INJECTION (fluid) / imaging prep (img),
         NOT the previous round's trailing wash."""
