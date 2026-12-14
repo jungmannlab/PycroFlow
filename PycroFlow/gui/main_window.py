@@ -821,6 +821,19 @@ class PycroFlowMainWindow(QMainWindow):
         self.setup_editor_tab.set_run_lock(locked)
         # A run owns the camera: any MM preview stops, the toggle disables.
         self.live_tab.set_run_lock(locked)
+        if locked and not self._preview.wait(timeout=3.0):
+            # set_run_lock() above stops any MM preview, but the teardown is
+            # asynchronous: LivePreviewSession closes the RAM-peek poller on a
+            # background thread and flips MM Live mode off as its worker
+            # unwinds. Block briefly so Live mode is off and the poller has
+            # released the ZMQ bridge BEFORE the run's first acquisition —
+            # concurrent peek reads while an MDA starts can wedge the fragile
+            # pycromanager<->Micro-Manager handshake. Bounded so a slow ZMQ
+            # close can never hard-freeze the GUI (we proceed and log instead).
+            logger.warning(
+                "live preview teardown still running as the run starts; "
+                "MM may briefly see concurrent camera access"
+            )
         if not locked:
             # Restore real connection statuses after the run lock lifts.
             self._refresh_status()

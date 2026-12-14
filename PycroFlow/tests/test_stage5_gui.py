@@ -190,6 +190,32 @@ class TestMainWindow(unittest.TestCase):
         )
         self.assertIn("live analysis off", w.live_tab.preview_status.text())
 
+    def test_run_lock_waits_for_preview_teardown(self):
+        """Taking the camera for a run blocks briefly on the MM-preview
+        teardown (bounded), so MM Live mode is off and the RAM-peek poller has
+        released the ZMQ bridge before the run's first acquisition — a
+        concurrent peek during an MDA start can wedge the MM handshake.
+        Leaving the run lock must not block on the preview."""
+        from unittest.mock import MagicMock
+        from PycroFlow.services import ExperimentState
+
+        w = self._build()
+        w._preview = MagicMock()
+        w._preview.wait.return_value = True
+
+        w._on_experiment_state(
+            ExperimentState.LOADED, ExperimentState.ORCHESTRATING
+        )
+        # Blocked on the teardown, with a bounded timeout (never an unbounded
+        # join that could hard-freeze the GUI on a slow ZMQ close).
+        w._preview.wait.assert_called_once_with(timeout=3.0)
+
+        w._preview.wait.reset_mock()
+        w._on_experiment_state(
+            ExperimentState.RUNNING, ExperimentState.FINISHED
+        )
+        w._preview.wait.assert_not_called()
+
     def test_live_tab_preview_toggle(self):
         """The MM-preview toggle connects the shell to the session's service,
         bounces back when preview is unavailable, and run-lock stops it."""

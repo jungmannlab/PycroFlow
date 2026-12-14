@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   growing the tab (or dragging the handle) enlarges the step lists instead of
   only the parameters box. Neither pane can collapse to zero.
 
+### Fixed
+
+- **MM live-preview teardown now completes before a run acquires.** Starting a
+  run already stops any Micro-Manager live preview, but the teardown was
+  asynchronous (the RAM-peek poller closed on a background thread and MM Live
+  mode flipped off only as the preview worker unwound). The run could begin
+  acquiring while the poller was still issuing peek reads or Live mode was
+  still on — concurrent camera/ZMQ access that can wedge the pycromanager↔
+  Micro-Manager handshake. The run-lock path now blocks briefly (bounded, so a
+  slow ZMQ close can't freeze the GUI) until the preview is fully torn down.
+
 ## [0.3.13] - 2026-12-09
 
 ### Changed
