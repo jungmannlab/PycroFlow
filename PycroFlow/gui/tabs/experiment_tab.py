@@ -533,9 +533,9 @@ class ExperimentTab(YamlDropMixin, QWidget):
         names = self._round_names
         if len(names) < 2:
             return
+        has_initial = self._has_initial_imager()
         labels = [
-            "Round {}{}".format(r + 1, ": {}".format(n) if n else "")
-            for r, n in enumerate(names)
+            self._round_label(r, n, has_initial) for r, n in enumerate(names)
         ]
         choice, ok = QInputDialog.getItem(
             self,
@@ -543,7 +543,8 @@ class ExperimentTab(YamlDropMixin, QWidget):
             "Begin the run at the start of which round?\n(Rounds before it "
             "will be skipped — they will NOT run.)",
             labels,
-            1,  # default to round 2 — starting at round 1 is just Start
+            1,  # default to the second entry — resuming at the very first
+            # round is just a normal Start
             editable=False,
         )
         if not ok:
@@ -914,14 +915,43 @@ class ExperimentTab(YamlDropMixin, QWidget):
         combo.blockSignals(True)
         combo.clear()
         combo.addItem("Start of run", -1)
+        has_initial = self._has_initial_imager()
         for r, name in enumerate(self._round_names):
-            label = "Round {}{}".format(
-                r + 1, ": {}".format(name) if name else ""
-            )
-            combo.addItem(label, r)
+            combo.addItem(self._round_label(r, name, has_initial), r)
         combo.setCurrentIndex(0)
         combo.blockSignals(False)
         combo.setEnabled(combo.count() > 1)
+
+    def _has_initial_imager(self):
+        """Whether the first imaging round is a pre-loaded *initial imager*.
+
+        An Exchange design may declare an ``initial_imager`` already in the
+        sample — its injection is skipped and it is imaged first — so the
+        first round is the "initial imager round" rather than exchange round
+        1. Known only from the loaded design; with just a bare Run Sequence
+        loaded (no design), the rounds fall back to plain 1-based numbering.
+        """
+        design = self._service.experiment_design or {}
+        settings = (design.get("fluid") or {}).get("settings") or {}
+        experiment = settings.get("experiment")
+        if not isinstance(experiment, dict):
+            return False
+        return bool(experiment.get("initial_imager"))
+
+    @staticmethod
+    def _round_label(r, name, has_initial):
+        """Display name for round ``r`` (0-based) in the round-selection UIs.
+
+        With a pre-loaded initial imager the rounds read "Initial imager
+        round", "Round 1", "Round 2", …; without one they read "Round 1",
+        "Round 2", … . ``name`` (the imager / target readable name) is
+        appended when present.
+        """
+        if has_initial and r == 0:
+            base = "Initial imager round"
+        else:
+            base = "Round {}".format(r if has_initial else r + 1)
+        return base + (": {}".format(name) if name else "")
 
     @staticmethod
     def _nondark_round_tag(entry):
