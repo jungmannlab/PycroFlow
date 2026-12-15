@@ -8,6 +8,7 @@ imports on machines/CI without a GPU-built picasso.
 
 from __future__ import annotations
 
+import traceback as _traceback
 from dataclasses import dataclass
 
 
@@ -44,6 +45,10 @@ class LocalizeResult:
     start_frame: int
     position: int | None
     error: str | None = None
+    #: Full traceback string when ``error`` is set — captured so the parent can
+    #: log *which* file/line failed (a bare ``repr`` hides, e.g., the missing
+    #: path of a FileNotFoundError). None on success.
+    traceback: str | None = None
 
 
 def localize_batch(
@@ -154,5 +159,6 @@ def _worker_main(
                     start_frame=req.start_frame,
                     position=req.position,
                     error=repr(exc),
+                    traceback=_traceback.format_exc(),
                 )
             )
