@@ -484,6 +484,47 @@ class TestBackpressure(unittest.TestCase):
         self.assertLessEqual(q.depth(), q.maxsize)
         self.assertEqual(q.n_dropped, 3)
 
+    def test_localize_batch_error_logs_full_traceback(self):
+        """A failed batch logs the full traceback (so the failing file is
+        visible), not just the exception repr — needed to root-cause e.g. a
+        FileNotFoundError whose missing path a bare repr would hide."""
+        import PycroFlow.live_analysis.compute_backend as cb_mod
+        from loguru import logger as _logger
+
+        def boom(*a, **k):
+            raise FileNotFoundError(
+                2, "No such file", r"C:\picasso\missing_kernel.cu"
+            )
+
+        records = []
+        sink = _logger.add(lambda m: records.append(str(m)), level="WARNING")
+        orig = cb_mod.localize_batch
+        cb_mod.localize_batch = boom
+        try:
+            backend = LocalComputeBackend(
+                info=None,
+                params=_LOC_PARAMS,
+                on_result=lambda r: None,
+                n_workers=1,
+                queue_size=3,
+                policy=POLICY_LAG,
+                use_processes=False,
+            )
+            backend.start()
+            backend.submit(
+                LocalizeRequest(0, np.zeros((5, 8, 8), np.uint16), 0, None)
+            )
+            backend.drain_and_stop(timeout=10.0)
+        finally:
+            cb_mod.localize_batch = orig
+            _logger.remove(sink)
+        joined = "\n".join(records)
+        self.assertIn("live-localize batch 0 failed", joined)
+        # The full traceback (not just the repr) reached the log …
+        self.assertIn("Traceback", joined)
+        # … so the missing path is visible for root-causing.
+        self.assertIn("missing_kernel.cu", joined)
+
     def test_slow_consumer_producer_never_stalls_below_rate(self):
         """Under a synthetic slow consumer the producer keeps producing.
 
