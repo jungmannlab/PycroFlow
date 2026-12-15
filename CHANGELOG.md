@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Live-localization batch failures now log the full traceback.** When a
+  live-analysis localize batch raised (e.g. a `FileNotFoundError`), only the
+  bare exception repr was logged — hiding *which* file/line failed. The
+  compute backend now captures the worker traceback (across the process
+  boundary too) and logs it, so the failing path is visible for root-causing.
+
 - **MM live-preview teardown now completes before a run acquires.** Starting a
   run already stops any Micro-Manager live preview, but the teardown was
   asynchronous (the RAM-peek poller closed on a background thread and MM Live
