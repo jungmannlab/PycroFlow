@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **"Start at round…" can now include or skip the wash-out.** Resuming a run
+  part-way through previously always started at the round's imager
+  *injection*, silently skipping the buffer wash-out of the previous imager
+  (risking carry-over). The picker now offers, per round, **"with wash-out of
+  previous imager"** (re-runs that wash first) and **"injection only (sample
+  already washed)"**, defaulting to the wash-inclusive option. When you pick
+  injection-only, the confirm dialog spells out exactly which wash steps are
+  skipped so the carry-over consequence is explicit.
+
+
 - **Run Sequence tab is now vertically resizable.** The per-subsystem step
   lists and the "Step parameters" box sit in a draggable vertical splitter, so
   growing the tab (or dragging the handle) enlarges the step lists instead of
