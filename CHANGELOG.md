@@ -32,7 +32,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (coarser, never an OOM), and an oversized field is logged with its actual
   edge so the root cause (usually missing camera Width/Height) is visible.
 
-
 - **MM live-preview teardown now completes before a run acquires.** Starting a
   run already stops any Micro-Manager live preview, but the teardown was
   asynchronous (the RAM-peek poller closed on a background thread and MM Live
