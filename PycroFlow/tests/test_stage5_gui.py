@@ -3971,6 +3971,41 @@ class TestGotoMajorStep(unittest.TestCase):
         self.assertEqual(tab.goto_combo.count(), 1)  # just "Start of run"
         self.assertFalse(tab.goto_combo.isEnabled())
 
+    def test_include_wash_vs_injection_only_targets(self):
+        """Wash-inclusive start lands fluid at the round-block boundary (which
+        lumps in the previous imager's wash-out); injection-only lands at the
+        imager injection, skipping that wash."""
+        tab = self._tab()
+        inj = tab._goto_targets(1)  # injection-only (default)
+        wash = tab._goto_targets(1, include_wash=True)
+        self.assertLess(wash["fluid"], inj["fluid"])
+        self.assertEqual(wash["fluid"], tab._round_block_starts(1)["fluid"])
+        # The skipped-wash summary names the wash inject that injection-only
+        # would skip (reservoir 3 in this fixture).
+        self.assertIn("reservoir 3", tab._round_wash_summary(1))
+
+    def test_start_at_round_wash_option_launches_wash_targets(self):
+        """Picking the 'with wash-out' entry starts the run at the
+        wash-inclusive targets (so the previous imager is washed out)."""
+        from unittest.mock import patch
+        from PycroFlow.gui.tabs import experiment_tab as et
+
+        tab = self._tab()
+        wash_label = "Round 2: img-1-B — with wash-out of previous imager"
+        expected = tab._goto_targets(1, include_wash=True)
+        with (
+            patch.object(
+                et.QInputDialog, "getItem", return_value=(wash_label, True)
+            ),
+            patch.object(
+                et.QMessageBox,
+                "warning",
+                return_value=et.QMessageBox.StandardButton.Yes,
+            ),
+        ):
+            tab._on_start_at_round()
+        tab._service.start.assert_called_once_with(system_steps=expected)
+
 
 @unittest.skipUnless(_HAVE_PYQT6, "PyQt6 not installed")
 class TestRunErrorSurfacing(unittest.TestCase):

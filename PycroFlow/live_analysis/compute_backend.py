@@ -32,6 +32,7 @@ import multiprocessing as mp
 import queue as _queue
 import threading
 import time
+import traceback as _traceback
 from typing import Callable
 
 from loguru import logger
@@ -379,6 +380,7 @@ class LocalComputeBackend(ComputeBackend):
                     start_frame=req.start_frame,
                     position=req.position,
                     error=repr(exc),
+                    traceback=_traceback.format_exc(),
                 )
             self._handle_result(res)
 
@@ -388,8 +390,16 @@ class LocalComputeBackend(ComputeBackend):
             if res.error is not None:
                 self._errors += 1
         if res.error is not None:
+            # Log the full traceback (not just the repr) so the failing
+            # file/line is visible — a bare FileNotFoundError repr hides which
+            # path is missing, which is exactly what you need to root-cause it.
+            tb = getattr(res, "traceback", None)
             logger.warning(
-                "live-localize batch {} failed: {}".format(res.seq, res.error)
+                "live-localize batch {} failed: {}{}".format(
+                    res.seq,
+                    res.error,
+                    "\n" + tb if tb else "",
+                )
             )
             return
         try:

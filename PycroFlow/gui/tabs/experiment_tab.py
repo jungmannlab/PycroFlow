@@ -534,33 +534,66 @@ class ExperimentTab(YamlDropMixin, QWidget):
         if len(names) < 2:
             return
         has_initial = self._has_initial_imager()
-        labels = [
-            self._round_label(r, n, has_initial) for r, n in enumerate(names)
-        ]
+        # Build (label, round_index, include_wash) choices. A round with a
+        # distinct wash-out offers BOTH a wash-inclusive start and an
+        # injection-only start (sample already prepared); others offer one.
+        entries = []
+        default = None
+        for r, name in enumerate(names):
+            base = self._round_label(r, name, has_initial)
+            wash_fluid = self._goto_targets(r, include_wash=True).get(
+                "fluid", 0
+            )
+            inj_fluid = self._goto_targets(r).get("fluid", 0)
+            if inj_fluid > wash_fluid:
+                if default is None:
+                    default = len(entries)  # prefer the first wash-inclusive
+                entries.append(
+                    (base + " — with wash-out of previous imager", r, True)
+                )
+                entries.append(
+                    (
+                        base + " — injection only (sample already washed)",
+                        r,
+                        False,
+                    )
+                )
+            else:
+                entries.append((base, r, False))
+        if default is None:
+            default = min(1, len(entries) - 1)
+        labels = [e[0] for e in entries]
         choice, ok = QInputDialog.getItem(
             self,
             "Start at round",
-            "Begin the run at the start of which round?\n(Rounds before it "
-            "will be skipped — they will NOT run.)",
+            "Begin the run at which point?\n(Everything before it is SKIPPED "
+            "— it will NOT run.)",
             labels,
-            1,  # default to the second entry — resuming at the very first
-            # round is just a normal Start
+            default,
             editable=False,
         )
         if not ok:
             return
-        round_index = labels.index(choice)
-        targets = self._goto_targets(round_index)
+        label, round_index, include_wash = entries[labels.index(choice)]
+        targets = self._goto_targets(round_index, include_wash=include_wash)
+        extra = ""
+        if not include_wash:
+            wash = self._round_wash_summary(round_index)
+            if wash:
+                extra = (
+                    "\n\nThis also SKIPS this round's wash-out of the previous "
+                    "imager ({}). Choose this only if the sample is already "
+                    "washed/prepared — otherwise the previous imager carries "
+                    "over.".format(wash)
+                )
         reply = QMessageBox.warning(
             self,
-            "Start at {}?".format(choice),
-            "The run will begin at the start of {}.\n\n"
-            "Rounds before it will be SKIPPED — their fluidics, imaging and "
-            "illumination steps will NOT run. Make sure the sample already "
-            "physically holds this round's state (the right imager injected, "
-            "powers set) before continuing.\n\nStart the run here?".format(
-                choice
-            ),
+            "Start at {}?".format(label),
+            "The run will begin at {}.\n\n"
+            "Everything before it will be SKIPPED — those fluidics, imaging and "
+            "illumination steps will NOT run. Make sure the sample physically "
+            "holds the right state before continuing.{}\n\nStart the run "
+            "here?".format(label, extra),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
@@ -983,15 +1016,18 @@ class ExperimentTab(YamlDropMixin, QWidget):
             i -= 1
         return i
 
-    def _goto_targets(self, round_index):
+    def _goto_targets(self, round_index, include_wash=False):
         """Per-subsystem index to centre for the selected major step.
 
-        ``round_index < 0`` is the start of the run (0 everywhere). Otherwise
-        each list lands on the START of that round's own work — the imager
-        INJECTION for fluid, the imaging prep/acquire for img, the power-set
-        for illu — rather than the previous round's trailing wash (which the
-        round-block boundary lumps in first). Falls back to the round-block
-        start when a tag can't be correlated, and clamps to the list end.
+        ``round_index < 0`` is the start of the run (0 everywhere). Otherwise,
+        with ``include_wash=False`` (default) each list lands on the START of
+        that round's own work — the imager INJECTION for fluid, the imaging
+        prep/acquire for img, the power-set for illu — skipping the previous
+        round's trailing wash-out. With ``include_wash=True`` each list lands on
+        the round-block boundary instead, which lumps in the wash-out of the
+        previous imager (so a resume from here re-runs that wash before the new
+        imager goes in). Falls back to the round-block start when a tag can't be
+        correlated, and clamps to the list end.
         """
         out = {s: 0 for s in _SYSTEMS}
         if round_index < 0:
@@ -1012,17 +1048,18 @@ class ExperimentTab(YamlDropMixin, QWidget):
         acq_idx = nondark[round_index]
         tag = self._nondark_round_tag(img_entries[acq_idx])
 
+        if include_wash:
+            # Wash-inclusive: the top of the round's block, which lumps in the
+            # wash-out of the previous imager — start here to re-run that wash.
+            return self._round_block_starts(round_index)
+
         # img: the top of this acquire's prep block.
         out["img"] = self._block_start(img_entries, acq_idx)
 
         if tag is None:  # unparseable — fall back to the round-block starts.
-            for system in ("fluid", "illu"):
-                rounds = self._round_of.get(system) or []
-                idx = next(
-                    (i for i, r in enumerate(rounds) if r == round_index),
-                    None,
-                )
-                out[system] = idx if idx is not None else 0
+            blocks = self._round_block_starts(round_index)
+            out["fluid"] = blocks["fluid"]
+            out["illu"] = blocks["illu"]
             return out
 
         # fluid: the imager injection — the inject just before this round's
@@ -1035,6 +1072,48 @@ class ExperimentTab(YamlDropMixin, QWidget):
         # signal.
         out["illu"] = self._illu_power_index(tag)
         return out
+
+    def _round_block_starts(self, round_index):
+        """First entry of ``round_index``'s block per subsystem (wash-inclusive).
+
+        The round-block boundary lumps in the previous imager's wash-out, so a
+        resume from here re-runs that wash before the new imager is injected.
+        Falls back to the run start (0) for a subsystem with no entry in the
+        round.
+        """
+        out = {}
+        for system in _SYSTEMS:
+            rounds = self._round_of.get(system) or []
+            idx = next(
+                (i for i, r in enumerate(rounds) if r == round_index), None
+            )
+            out[system] = idx if idx is not None else 0
+        return out
+
+    def _round_wash_summary(self, round_index):
+        """Human summary of the wash-out fluid steps that an "injection only"
+        start skips for ``round_index`` — the entries between the round-block
+        boundary and the imager injection. Empty when there is no distinct wash.
+        """
+        fluid = self._entries.get("fluid", [])
+        start = self._round_block_starts(round_index).get("fluid", 0)
+        inject = self._goto_targets(round_index).get("fluid", 0)
+        parts = []
+        for e in fluid[start:inject]:
+            if not isinstance(e, dict):
+                continue
+            t = e.get("$type")
+            if t == "pump_out":
+                parts.append(
+                    "pump-out {:g} µl".format(e.get("volume", 0) or 0)
+                )
+            elif t == "inject":
+                parts.append(
+                    "inject {:g} µl (reservoir {})".format(
+                        e.get("volume", 0) or 0, e.get("reservoir_id", "?")
+                    )
+                )
+        return ", ".join(parts)
 
     def _fluid_injection_index(self, tag):
         fluid = self._entries.get("fluid", [])

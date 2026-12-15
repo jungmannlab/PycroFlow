@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **"Start at round…" can now include or skip the wash-out.** Resuming a run
+  part-way through previously always started at the round's imager
+  *injection*, silently skipping the buffer wash-out of the previous imager
+  (risking carry-over). The picker now offers, per round, **"with wash-out of
+  previous imager"** (re-runs that wash first) and **"injection only (sample
+  already washed)"**, defaulting to the wash-inclusive option. When you pick
+  injection-only, the confirm dialog spells out exactly which wash steps are
+  skipped so the carry-over consequence is explicit.
+
+
 - **Run Sequence tab is now vertically resizable.** The per-subsystem step
   lists and the "Step parameters" box sit in a draggable vertical splitter, so
   growing the tab (or dragging the handle) enlarges the step lists instead of
@@ -31,6 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   clamp now drops below 1 so the whole field renders into a bounded canvas
   (coarser, never an OOM), and an oversized field is logged with its actual
   edge so the root cause (usually missing camera Width/Height) is visible.
+- **Live-localization batch failures now log the full traceback.** When a
+  live-analysis localize batch raised (e.g. a `FileNotFoundError`), only the
+  bare exception repr was logged — hiding *which* file/line failed. The
+  compute backend now captures the worker traceback (across the process
+  boundary too) and logs it, so the failing path is visible for root-causing.
 
 - **MM live-preview teardown now completes before a run acquires.** Starting a
   run already stops any Micro-Manager live preview, but the teardown was
