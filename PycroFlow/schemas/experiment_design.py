@@ -498,8 +498,25 @@ class FluidSettings(BaseModel):
     vol_reagent_post: Optional[float] = _unit(
         None,
         "µl",
-        tooltip="Optional volume of imager/reagent dispensed into the sample "
-        "AFTER imaging a round (a top-up). Leave empty to skip it.",
+        tooltip="Optional PER-ROUND top-up: this volume of imager/reagent is "
+        "dispensed into the sample AFTER imaging EACH round, so an N-round run "
+        "injects it N times (e.g. 200 µl over 11 rounds = 2.2 ml total). For a "
+        "single end-of-run top-up use the experiment block's 'final topup' "
+        "instead. Leave empty to skip it.",
+    )
+    sample_capacity: Optional[float] = _unit(
+        None,
+        "µl",
+        tooltip="Maximum volume the sample chamber/well can hold. When set, "
+        "translating the design simulates the per-step sample volume and "
+        "refuses to build a protocol that would overflow it. Leave empty to "
+        "skip the overflow check.",
+    )
+    sample_initial_volume: float = _unit(
+        0,
+        "µl",
+        tooltip="Volume already in the sample chamber when the run starts — the "
+        "overflow check counts up from here.",
     )
     vol_remove_before_flush: float = _unit(
         0,

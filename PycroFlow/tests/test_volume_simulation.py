@@ -1,0 +1,141 @@
+"""Tests for the per-step volume simulation + the build-time overflow gate."""
+
+import unittest
+
+import yaml
+
+from PycroFlow.protocols.builder import ProtocolBuilder
+from PycroFlow.protocols.volume_simulation import simulate_volumes
+
+
+def _fluid(entries, extractionfactor=1):
+    return {
+        "fluid": {
+            "parameters": {"extractionfactor": extractionfactor},
+            "protocol_entries": entries,
+        }
+    }
+
+
+class TestSimulateVolumes(unittest.TestCase):
+
+    def test_empty_protocol_returns_only_initial_state(self):
+        t = simulate_volumes({}, sample_initial=50.0)
+        self.assertEqual(t.sample, [50.0])
+        self.assertEqual(t.waste, [0.0])
+        self.assertEqual(t.reservoirs, {})
+        self.assertEqual(t.sample_peak, 50.0)
+        self.assertEqual(t.peak_index, -1)
+
+    def test_flow_through_inject_is_net_zero_for_sample(self):
+        # Default extractionfactor 1: inject volume == extracted volume.
+        t = simulate_volumes(
+            _fluid([{"$type": "inject", "reservoir_id": 0, "volume": 500}]),
+            sample_initial=100.0,
+        )
+        self.assertEqual(t.sample, [100.0, 100.0])  # unchanged
+        self.assertEqual(t.waste, [0.0, 500.0])  # all 500 to waste
+        self.assertEqual(t.reservoirs[0], [0.0, 500.0])  # 500 drawn
+
+    def test_topup_inject_accumulates_in_sample(self):
+        # extractionfactor 0 keeps the whole volume in the chamber.
+        entries = [
+            {
+                "$type": "inject",
+                "reservoir_id": 1,
+                "volume": 200,
+                "extractionfactor": 0,
+            },
+            {
+                "$type": "inject",
+                "reservoir_id": 1,
+                "volume": 200,
+                "extractionfactor": 0,
+            },
+        ]
+        t = simulate_volumes(_fluid(entries), sample_initial=100.0)
+        self.assertEqual(t.sample, [100.0, 300.0, 500.0])
+        self.assertEqual(t.waste, [0.0, 0.0, 0.0])  # nothing extracted
+
+    def test_pump_out_removes_from_sample(self):
+        t = simulate_volumes(
+            _fluid([{"$type": "pump_out", "volume": 100}]),
+            sample_initial=300.0,
+        )
+        self.assertEqual(t.sample, [300.0, 200.0])
+        self.assertEqual(t.waste, [0.0, 100.0])
+
+    def test_peak_and_overflow(self):
+        entries = [
+            {
+                "$type": "inject",
+                "reservoir_id": 1,
+                "volume": 300,
+                "extractionfactor": 0,
+            },
+            {"$type": "pump_out", "volume": 100},
+        ]
+        t = simulate_volumes(
+            _fluid(entries), sample_initial=100.0, sample_capacity=350.0
+        )
+        self.assertEqual(t.sample_peak, 400.0)
+        self.assertEqual(t.peak_index, 0)  # after the first (top-up) step
+        self.assertAlmostEqual(t.overflow_amount(), 50.0)
+
+    def test_no_capacity_means_no_overflow(self):
+        t = simulate_volumes(
+            _fluid(
+                [
+                    {
+                        "$type": "inject",
+                        "reservoir_id": 0,
+                        "volume": 9999,
+                        "extractionfactor": 0,
+                    }
+                ]
+            )
+        )
+        self.assertEqual(t.overflow_amount(), 0.0)
+
+    def test_flush_and_coordination_are_net_zero(self):
+        entries = [
+            {"$type": "flush", "flushfactor": 1},
+            {"$type": "signal", "value": 1},
+            {"$type": "incubate", "duration": 5},
+        ]
+        t = simulate_volumes(_fluid(entries), sample_initial=120.0)
+        self.assertEqual(t.sample, [120.0, 120.0, 120.0, 120.0])
+
+
+class TestOverflowGate(unittest.TestCase):
+
+    def _config(self):
+        with open("PycroFlow/examples/exchange_4plex.yaml") as f:
+            return yaml.safe_load(f)
+
+    def test_builds_without_capacity(self):
+        cfg = self._config()
+        proto = ProtocolBuilder().build_protocol(cfg)
+        self.assertIn("fluid", proto)
+
+    def test_within_capacity_builds(self):
+        cfg = self._config()
+        cfg["fluid"]["settings"]["sample_capacity"] = 100000
+        # Should not raise.
+        ProtocolBuilder().build_protocol(cfg)
+
+    def test_overflow_raises_with_step_and_amounts(self):
+        cfg = self._config()
+        cfg["fluid"]["settings"]["sample_capacity"] = 150
+        cfg["fluid"]["settings"]["sample_initial_volume"] = 100
+        # Open-well: nothing is extracted, so every inject accumulates.
+        cfg["fluid"]["parameters"]["extractionfactor"] = 0
+        with self.assertRaises(ValueError) as ctx:
+            ProtocolBuilder().build_protocol(cfg)
+        msg = str(ctx.exception)
+        self.assertIn("Sample overflow", msg)
+        self.assertIn("150 µl", msg)  # the capacity is named
+
+
+if __name__ == "__main__":
+    unittest.main()
