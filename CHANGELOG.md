@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Microscope setup is now registered once per run (deduped), not stamped on
+  every FOV.** Each live-analysis run registers the active setup YAML through
+  the picasso-registry `/setup_config` endpoint (content-hash deduped) and
+  references the returned `setup_config_id` on its `acquisition_run` rows,
+  instead of repeating the full `config_yaml` on every FOV. Requires a
+  synchronous registry client (the buffered one discards the deduped id); when
+  no registry URL is configured — or the endpoint errors — it falls back to the
+  previous inline YAML stamping, so provenance is never lost. Bumps the pinned
+  `picasso-registry` client to v0.9.0.
 - **"Start at round…" can now include or skip the wash-out.** Resuming a run
   part-way through previously always started at the round's imager
   *injection*, silently skipping the buffer wash-out of the previous imager
