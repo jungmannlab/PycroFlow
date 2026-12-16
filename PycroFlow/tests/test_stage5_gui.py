@@ -65,6 +65,25 @@ class TestGuiImportSafety(unittest.TestCase):
 
 
 @unittest.skipUnless(_HAVE_PYQT6, "PyQt6 not installed")
+class TestSplash(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        from PyQt6.QtWidgets import QApplication
+
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_make_splash_builds_a_painted_pixmap(self):
+        from PyQt6.QtWidgets import QSplashScreen
+
+        from PycroFlow.gui.app import _make_splash
+
+        splash = _make_splash()
+        self.assertIsInstance(splash, QSplashScreen)
+        self.assertFalse(splash.pixmap().isNull())
+
+
+@unittest.skipUnless(_HAVE_PYQT6, "PyQt6 not installed")
 class TestQtBridge(unittest.TestCase):
 
     @classmethod
