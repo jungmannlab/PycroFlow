@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import os
 import pprint
+import re
 from datetime import datetime
 
 import yaml
@@ -43,6 +44,11 @@ ANALYSIS_DIRNAME = "analysis"
 _NON_DATASET_ENTRIES = frozenset({"supporting_data", ANALYSIS_DIRNAME})
 #: Top-level files treated as a movie dataset.
 _MOVIE_SUFFIXES = (".ome.tif", ".tif", ".tiff", ".nd2")
+#: Matches the ``_pos<N>`` tag the imaging system adds to a dataset folder name
+#: in the (default) ``flat`` multi-position layout, e.g.
+#: ``round1_LifeAct_pos2_1``. Used to split a multi-position run into one
+#: analysis group per position.
+_POS_RE = re.compile(r"_pos(\d+)")
 
 
 def single_dataset_modules():
@@ -282,6 +288,20 @@ def analysis_targets_from_run(run_dir, dataset_name=DEFAULT_DATASET_NAME):
     (list of str, list of str)
         ``(tags, filepaths)`` — possibly empty if nothing was acquired.
     """
+    entries = _scan_dataset_entries(run_dir)
+    tags = ["{}_{}".format(dataset_name, n) for n, _ in entries]
+    filepaths = [p for _, p in entries]
+    return tags, filepaths
+
+
+def _scan_dataset_entries(run_dir):
+    """Scan a run folder's top-level acquisition datasets.
+
+    Returns ``[(entry_name, filepath), ...]`` sorted by name, skipping
+    ``supporting_data`` / ``analysis`` and dotfiles. A pycromanager dataset
+    folder resolves to its first image file; a top-level movie keeps its path
+    with the extension stripped from the name.
+    """
     entries = []
     for name in sorted(os.listdir(run_dir)):
         if name in _NON_DATASET_ENTRIES or name.startswith("."):
@@ -299,9 +319,63 @@ def analysis_targets_from_run(run_dir, dataset_name=DEFAULT_DATASET_NAME):
                     base = base[: -len(suf)]
                     break
             entries.append((base, path))
-    tags = ["{}_{}".format(dataset_name, n) for n, _ in entries]
-    filepaths = [p for _, p in entries]
-    return tags, filepaths
+    return entries
+
+
+def analysis_groups_from_run(run_dir, dataset_name=DEFAULT_DATASET_NAME):
+    """Group a run folder's datasets into picasso-workflow aggregation groups.
+
+    A picasso-workflow aggregation group is **one field of view** (one cell /
+    position); its ``#tags`` are the imager-round channels aligned together.
+
+    * A run **without** multiple positions is a single group — every round
+      folder is a channel of one dataset (e.g. a 4-round Exchange run → one
+      ``cell 1`` with four channels).
+    * A run **with** positions (the default ``flat`` layout names each dataset
+      folder ``..._pos<N>``) splits into **one group per position**, each with
+      the rounds as channels — because aligning channels across different
+      positions is meaningless.
+
+    Parameters
+    ----------
+    run_dir : str
+        The run's output folder.
+    dataset_name : str, default ``'cell 1'``
+        Prefix for every channel tag.
+
+    Returns
+    -------
+    list of (str or None, list of str, list of str)
+        ``(label, tags, filepaths)`` per group. ``label`` is ``None`` for the
+        single no-position group and ``'pos<N>'`` per position otherwise.
+        Possibly empty when nothing was acquired.
+    """
+    entries = _scan_dataset_entries(run_dir)
+    by_pos = {}
+    has_positions = False
+    for name, path in entries:
+        match = _POS_RE.search(name)
+        if match:
+            has_positions = True
+            pos = int(match.group(1))
+            # Strip the _pos<N> tag so the SAME round at different positions
+            # becomes the same channel name within its position's group.
+            channel = _POS_RE.sub("", name, count=1)
+        else:
+            pos = None
+            channel = name
+        by_pos.setdefault(pos, []).append((channel, path))
+
+    if not has_positions:
+        tags = ["{}_{}".format(dataset_name, n) for n, _ in entries]
+        return [(None, tags, [p for _, p in entries])]
+
+    groups = []
+    for pos in sorted(p for p in by_pos if p is not None):
+        items = by_pos[pos]
+        tags = ["{}_{}".format(dataset_name, ch) for ch, _ in items]
+        groups.append(("pos{}".format(pos), tags, [p for _, p in items]))
+    return groups
 
 
 def export_from_run(
@@ -312,21 +386,53 @@ def export_from_run(
 ):
     """Scan ``run_dir`` and write ``run_dir/analysis/`` for picasso-workflow.
 
-    Convenience wrapper over :func:`analysis_targets_from_run` +
-    :func:`write_analysis_folder`. Returns the analysis folder path, or ``None``
-    when the run folder held no acquisition datasets (logged, not raised).
+    Groups the run with :func:`analysis_groups_from_run`, then writes one
+    picasso-workflow folder per group via :func:`write_analysis_folder`:
+
+    * no positions → a single ``run_dir/analysis/`` (one cell, the rounds as
+      channels);
+    * multiple positions → ``run_dir/analysis/pos<N>/`` per position, each a
+      self-contained one-cell / multi-channel folder (a single multi-position
+      ``src_loc.yaml`` can't be written — picasso-workflow's folder loader reads
+      it with ``yaml.safe_load``, which rejects a multi-document file).
+
+    Returns the ``analysis/`` path (its parent for the multi-position case), or
+    ``None`` when the run folder held no acquisition datasets (logged, not
+    raised).
     """
-    tags, filepaths = analysis_targets_from_run(run_dir, dataset_name)
-    if not tags:
+    groups = [
+        (label, tags, paths)
+        for label, tags, paths in analysis_groups_from_run(
+            run_dir, dataset_name
+        )
+        if tags
+    ]
+    if not groups:
         logger.warning(
             "analysis export: no acquisition datasets found in {} — "
             "nothing written.".format(run_dir)
         )
         return None
     out_dir = os.path.join(run_dir, ANALYSIS_DIRNAME)
-    return write_analysis_folder(
-        out_dir, tags, filepaths, aggregate=aggregate, overwrite=overwrite
+    if len(groups) == 1 and groups[0][0] is None:
+        _, tags, filepaths = groups[0]
+        return write_analysis_folder(
+            out_dir, tags, filepaths, aggregate=aggregate, overwrite=overwrite
+        )
+    # Multiple positions: one standard folder per position.
+    logger.info(
+        "analysis export: {} positions detected — writing one analysis "
+        "folder per position under {}".format(len(groups), out_dir)
     )
+    for label, tags, filepaths in groups:
+        write_analysis_folder(
+            os.path.join(out_dir, label),
+            tags,
+            filepaths,
+            aggregate=aggregate,
+            overwrite=overwrite,
+        )
+    return out_dir
 
 
 def write_analysis_folder(

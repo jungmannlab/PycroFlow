@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **picasso-workflow export now groups multi-position runs by position.** The
+  analysis-folder export is now position-aware: a run *without* positions
+  stays one dataset whose channels are the imager rounds (e.g. a 4-round
+  Exchange run → one `cell 1` with four channels — unchanged), while a run
+  *with* positions (the default `flat` layout names dataset folders
+  `..._pos<N>`) now writes one self-contained `analysis/pos<N>/` folder per
+  position, each a one-cell / multi-channel export. Previously every
+  position's rounds were flattened into a single group, so channels from
+  different fields of view were aligned together. A single multi-position
+  `src_loc.yaml` is deliberately not written — picasso-workflow's folder
+  loader reads it with `yaml.safe_load`, which rejects a multi-document file.
+
 ### Changed
 
 - **Microscope setup is now registered once per run (deduped), not stamped on

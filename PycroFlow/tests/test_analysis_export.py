@@ -150,6 +150,53 @@ class DeriveFromRunTest(unittest.TestCase):
         os.makedirs(run, exist_ok=True)
         self.assertIsNone(ax.export_from_run(run))
 
+    def test_no_positions_is_one_dataset_with_round_channels(self):
+        # A multi-round run WITHOUT positions must export as ONE dataset
+        # (cell 1) whose channels are the imager rounds — not one dataset per
+        # round.
+        run = os.path.join(TEST_OUTPUT_DIR, "pw_run_4plex")
+        for name in (
+            "round0_R1-Mito_1",
+            "round1_LifeAct_1",
+            "round2_R4-NPC_1",
+            "round3_R1-Mito_1",
+        ):
+            os.makedirs(os.path.join(run, name), exist_ok=True)
+        groups = ax.analysis_groups_from_run(run, dataset_name="cell 1")
+        self.assertEqual(len(groups), 1)
+        label, tags, _ = groups[0]
+        self.assertIsNone(label)
+        self.assertEqual(len(tags), 4)  # four channels in one dataset
+        # Writes a single analysis/ whose src_loc is a GUI-loadable dict.
+        out = ax.export_from_run(run, overwrite=True)
+        self.assertEqual(out, os.path.join(run, "analysis"))
+        with open(os.path.join(out, "src_loc.yaml")) as f:
+            loaded = yaml.safe_load(f)
+        self.assertIsInstance(loaded, dict)
+        self.assertEqual(len(loaded["#tags"]), 4)
+
+    def test_positions_split_into_one_folder_per_position(self):
+        # A run WITH positions (flat ``_pos<N>`` layout) exports one dataset
+        # per position, each with the rounds as channels.
+        run = os.path.join(TEST_OUTPUT_DIR, "pw_run_pos")
+        for pos in (0, 1):
+            for r, name in ((0, "R1-Mito"), (1, "LifeAct"), (2, "R4-NPC")):
+                folder = "round{}_{}_pos{}_1".format(r, name, pos)
+                os.makedirs(os.path.join(run, folder), exist_ok=True)
+        groups = ax.analysis_groups_from_run(run, dataset_name="cell 1")
+        self.assertEqual([g[0] for g in groups], ["pos0", "pos1"])
+        # Same round at different positions -> same channel tag within its FOV.
+        self.assertEqual(groups[0][1], groups[1][1])
+        self.assertEqual(len(groups[0][1]), 3)
+        out = ax.export_from_run(run, overwrite=True)
+        self.assertEqual(out, os.path.join(run, "analysis"))
+        self.assertEqual(sorted(os.listdir(out)), ["pos0", "pos1"])
+        for sub in ("pos0", "pos1"):
+            with open(os.path.join(out, sub, "src_loc.yaml")) as f:
+                loaded = yaml.safe_load(f)
+            self.assertIsInstance(loaded, dict)
+            self.assertEqual(len(loaded["#tags"]), 3)
+
 
 class ServiceExportTest(unittest.TestCase):
     def test_export_from_last_run_dir(self):
