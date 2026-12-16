@@ -13,6 +13,8 @@ service wraps it so a render problem never breaks acquisition).
 
 from __future__ import annotations
 
+from loguru import logger
+
 
 def _merge_info(info, pixelsize_nm, locs):
     """Build the picasso ``info`` dict render needs: Width/Height/Pixelsize.
@@ -44,13 +46,18 @@ def _merge_info(info, pixelsize_nm, locs):
 def _safe_oversampling(requested, field_edge, max_edge):
     """Clamp oversampling so the rendered edge stays within ``max_edge`` px.
 
-    A large camera at high oversampling would allocate a huge float image; this
-    keeps the render bounded (e.g. a 2048 px camera caps at 2x for a 4096 edge).
+    Returns a float. For a normal field this is the requested integer
+    oversampling, reduced so ``field_edge * ov <= max_edge`` (e.g. a 2048 px
+    camera caps at 2x for a 4096 edge). When the *field itself* already exceeds
+    ``max_edge`` — a bad ``info`` Width/Height or a single far-flung
+    localization inflating the extent — the value drops **below 1** so the whole
+    field renders into a bounded ``max_edge``-sized canvas instead of allocating
+    ``field_edge**2`` floats (gigabytes) and OOM-ing. The old int-only clamp
+    floored at 1 and so could not bound a field already larger than ``max_edge``.
     """
-    ov = max(1, int(requested or 1))
-    if field_edge and max_edge:
-        while ov > 1 and field_edge * ov > max_edge:
-            ov -= 1
+    ov = float(max(1, int(requested or 1)))
+    if field_edge and max_edge and field_edge * ov > max_edge:
+        ov = max_edge / float(field_edge)
     return ov
 
 
@@ -101,6 +108,19 @@ def save_render_png(
         return None
     field_edge = max(int(merged["Width"]), int(merged["Height"]))
     ov = _safe_oversampling(oversampling, field_edge, max_edge)
+    if field_edge > max_edge:
+        # The field already exceeds the cap, so we render it coarser (ov < 1)
+        # into a bounded canvas rather than OOM. Surface the actual edge — a
+        # field this large almost always means the extent/info is wrong (e.g.
+        # missing camera Width/Height so Width came from a stray localization),
+        # which is the thing to fix at the source.
+        logger.warning(
+            "live render: field edge {} px exceeds max_edge {} px; rendering "
+            "the whole field into a bounded {}px canvas (coarser). Check the "
+            "camera_info Width/Height / localization extent.".format(
+                field_edge, max_edge, max_edge
+            )
+        )
 
     from picasso import render as picasso_render
 

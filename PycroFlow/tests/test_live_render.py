@@ -48,6 +48,16 @@ class TestSafeOversampling(unittest.TestCase):
         # A falsy request floors at 1.
         self.assertEqual(render_mod._safe_oversampling(0, 48, 4096), 1)
 
+    def test_bounds_field_larger_than_max_edge(self):
+        # A pathological field (bad info / a stray far-flung localization) must
+        # NOT allocate field**2 and OOM: ov drops below 1 so the whole field
+        # still fits in a bounded canvas (field_edge * ov <= max_edge).
+        ov = render_mod._safe_oversampling(8, 75000, 4096)
+        self.assertLess(ov, 1.0)
+        self.assertLessEqual(75000 * ov, 4096)
+        # A normal field is unaffected (still the requested integer value).
+        self.assertEqual(render_mod._safe_oversampling(8, 512, 4096), 8)
+
 
 class TestMergeInfo(unittest.TestCase):
     def test_pixelsize_required(self):
@@ -95,6 +105,37 @@ class TestSaveRenderPng(unittest.TestCase):
         # disp_px_size = pixelsize / oversampling (no clamp at a 48 px field).
         self.assertAlmostEqual(captured["disp_px_size"], 130.0 / 8)
         self.assertEqual(captured["info"]["Pixelsize"], 130.0)
+
+    def test_huge_field_renders_bounded_not_oom(self):
+        """A pathological localization extent (as seen on the rig: ~75000 px)
+        must render into a bounded canvas, not allocate field**2 and OOM."""
+        captured = {}
+
+        def fake_render(locs, info, *, disp_px_size, **kw):
+            captured["disp_px_size"] = disp_px_size
+            captured["width"] = int(info["Width"])
+            # Emulate picasso sizing the output as field_edge * ov; the guard
+            # must keep that <= max_edge so this stays small.
+            ov = float(info["Pixelsize"]) / disp_px_size
+            edge = int(round(int(info["Width"]) * ov))
+            captured["edge"] = edge
+            return len(locs), np.ones((min(edge, 8), min(edge, 8)), "float32")
+
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "big.png")
+            with patch("picasso.render.render", fake_render):
+                path = render_mod.save_render_png(
+                    _locs(extent=75000),
+                    out,
+                    pixelsize_nm=130.0,
+                    oversampling=8,
+                    max_edge=4096,
+                )
+            self.assertEqual(path, out)
+        # The guard kept the rendered edge within the cap (no field**2 alloc)…
+        self.assertLessEqual(captured["edge"], 4096)
+        # … by rendering coarser than 1 display-px-per-camera-px.
+        self.assertGreater(captured["disp_px_size"], 130.0)
 
 
 class TestRenderOutputPath(unittest.TestCase):

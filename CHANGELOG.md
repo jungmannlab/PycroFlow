@@ -33,6 +33,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Live-render no longer OOMs on a bad localization extent.** The per-FOV
+  super-resolution render clamped oversampling but floored it at 1, so when the
+  localization field itself exceeded the pixel cap (a wrong `info` Width/Height
+  or a single far-flung localization) it tried to allocate a `field²` float
+  image — gigabytes — and `MemoryError`d on every render. The oversampling
+  clamp now drops below 1 so the whole field renders into a bounded canvas
+  (coarser, never an OOM), and an oversized field is logged with its actual
+  edge so the root cause (usually missing camera Width/Height) is visible.
 - **Live-localization batch failures now log the full traceback.** When a
   live-analysis localize batch raised (e.g. a `FileNotFoundError`), only the
   bare exception repr was logged — hiding *which* file/line failed. The
