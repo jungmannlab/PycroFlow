@@ -7,16 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
+### Added
 
-- **Frozen GUI no longer spawns a second PycroFlow window when a run starts.**
-  The live-analysis compute backend uses multiprocessing `spawn`; in the
-  one-file Windows build every helper the stdlib launches re-executes the exe.
-  `freeze_support()` already rerouted the worker children, but **not** the
-  multiprocessing *resource tracker*, which is launched as `exe -c "<code>"`
-  and fell through to the GUI launch — opening a stray second window. A new
-  `PycroFlow._mp_guard.install()` (called first in the frozen launcher) runs
-  that `-c` helper and exits instead. No-op for source/pip runs.
+- **Startup splash screen.** The GUI now shows a branded splash (logo +
+  version) the moment it launches, bridging the several-second main-window
+  construction + setup load so a double-click gives instant feedback instead of
+  an apparent hang. Best-effort and purely cosmetic — any failure to build it
+  is swallowed and startup proceeds unchanged.
+- **Volume-over-protocol preview in the Fluid tab.** A new panel (under the
+  live schematic) plots the simulated per-step volumes of the loaded Run
+  Sequence: a top chart of every reservoir's cumulative draw plus waste, and a
+  separate, more prominent chart below it for the sample chamber with its
+  capacity drawn as a dashed line — so the overflow-prone sample curve is never
+  buried under the reservoir lines. Refreshes on translate and whenever the tab
+  is shown; a header line flags the peak sample volume and any overflow.
+  Dependency-free (`QPainter`, no matplotlib), consistent with the Imaging
+  tab's drift plot.
+- **Sample-overflow safety check.** The Experiment Design's fluid settings gain
+  a `sample_capacity` (max volume the sample chamber holds) and a
+  `sample_initial_volume`. When a capacity is set, translating the design now
+  simulates the per-step sample volume (`PycroFlow.protocols.volume_simulation`,
+  using the same extraction-factor bookkeeping the fluid system uses) and
+  **refuses to build a protocol that would overflow the chamber**, naming the
+  offending step and the amount over. Opt-in — leaving `sample_capacity` empty
+  skips the check, so existing designs are unaffected. Also clarifies the
+  per-round top-up (`vol_reagent_post`) tooltip: it is injected once **per
+  round** (N rounds ⇒ N×), which is distinct from the experiment block's
+  single end-of-run `final_topup`.
 
 ### Changed
 
@@ -55,6 +72,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Frozen GUI no longer spawns a second PycroFlow window when a run starts.**
+  The live-analysis compute backend uses multiprocessing `spawn`; in the
+  one-file Windows build every helper the stdlib launches re-executes the exe.
+  `freeze_support()` already rerouted the worker children, but **not** the
+  multiprocessing *resource tracker*, which is launched as `exe -c "<code>"`
+  and fell through to the GUI launch — opening a stray second window. A new
+  `PycroFlow._mp_guard.install()` (called first in the frozen launcher) runs
+  that `-c` helper and exits instead. No-op for source/pip runs.
+- **picasso-workflow export now groups multi-position runs by position.** The
+  analysis-folder export is now position-aware: a run *without* positions
+  stays one dataset whose channels are the imager rounds (e.g. a 4-round
+  Exchange run → one `cell 1` with four channels — unchanged), while a run
+  *with* positions (the default `flat` layout names dataset folders
+  `..._pos<N>`) now writes one self-contained `analysis/pos<N>/` folder per
+  position, each a one-cell / multi-channel export. Previously every
+  position's rounds were flattened into a single group, so channels from
+  different fields of view were aligned together. Positions are detected in
+  every layout `plan_acquisition_targets` emits (flat `..._pos<N>` names and
+  the nested `pos<N>/<round>` / `<round>/pos<N>` folders), and any dataset
+  without a position tag in an otherwise multi-position run is exported under
+  an `unpositioned/` group rather than silently dropped. A single
+  multi-position `src_loc.yaml` is deliberately not written — picasso-workflow's
+  folder loader reads it with `yaml.safe_load`, which rejects a multi-document
+  file.
 - **Live-render no longer OOMs on a bad localization extent.** The per-FOV
   super-resolution render clamped oversampling but floored it at 1, so when the
   localization field itself exceeded the pixel cap (a wrong `info` Width/Height

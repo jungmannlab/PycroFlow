@@ -150,7 +150,60 @@ class ProtocolBuilder:
         # picks them up mid-run. Schema-validation only — protocol dict is
         # unchanged.
         validate_protocol(protocol)
+
+        # Safety gate: if the design declares a sample capacity, make sure the
+        # compiled protocol never fills the chamber past it (a mis-set per-round
+        # top-up or a low extraction factor can quietly overflow the well).
+        self._check_sample_overflow(config, protocol)
         return protocol
+
+    @staticmethod
+    def _check_sample_overflow(config, protocol):
+        """Raise if the protocol would overflow the declared sample capacity.
+
+        No-op unless ``fluid.settings.sample_capacity`` is set (opt-in). The
+        per-step sample volume is simulated with the same extraction-factor
+        bookkeeping the fluid system uses, starting from
+        ``sample_initial_volume``.
+
+        Raises
+        ------
+        ValueError
+            When the peak sample volume exceeds the declared capacity.
+        """
+        settings = ((config or {}).get("fluid") or {}).get("settings") or {}
+        capacity = settings.get("sample_capacity")
+        try:
+            capacity = float(capacity) if capacity is not None else None
+        except (TypeError, ValueError):
+            capacity = None
+        if not capacity or capacity <= 0:
+            return
+        try:
+            initial = float(settings.get("sample_initial_volume") or 0)
+        except (TypeError, ValueError):
+            initial = 0.0
+        from PycroFlow.protocols.volume_simulation import simulate_volumes
+
+        trace = simulate_volumes(
+            protocol, sample_initial=initial, sample_capacity=capacity
+        )
+        if trace.overflow_amount() <= 1e-6:
+            return
+        idx = trace.peak_index
+        where = trace.labels[idx] if 0 <= idx < len(trace.labels) else "start"
+        raise ValueError(
+            "Sample overflow: the protocol fills the sample chamber to "
+            "{peak:.0f} µl at step '{where}', exceeding its {cap:.0f} µl "
+            "capacity by {over:.0f} µl. Reduce injected volumes (note that a "
+            "per-round top-up is injected once PER round), add extraction, or "
+            "raise the sample capacity.".format(
+                peak=trace.sample_peak,
+                where=where,
+                cap=capacity,
+                over=trace.overflow_amount(),
+            )
+        )
 
     @staticmethod
     def _prune_orphan_waits(protocol):

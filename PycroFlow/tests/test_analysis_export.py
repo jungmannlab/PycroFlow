@@ -150,6 +150,92 @@ class DeriveFromRunTest(unittest.TestCase):
         os.makedirs(run, exist_ok=True)
         self.assertIsNone(ax.export_from_run(run))
 
+    def test_no_positions_is_one_dataset_with_round_channels(self):
+        # A multi-round run WITHOUT positions must export as ONE dataset
+        # (cell 1) whose channels are the imager rounds — not one dataset per
+        # round.
+        run = os.path.join(TEST_OUTPUT_DIR, "pw_run_4plex")
+        for name in (
+            "round0_R1-Mito_1",
+            "round1_LifeAct_1",
+            "round2_R4-NPC_1",
+            "round3_R1-Mito_1",
+        ):
+            os.makedirs(os.path.join(run, name), exist_ok=True)
+        groups = ax.analysis_groups_from_run(run, dataset_name="cell 1")
+        self.assertEqual(len(groups), 1)
+        label, tags, _ = groups[0]
+        self.assertIsNone(label)
+        self.assertEqual(len(tags), 4)  # four channels in one dataset
+        # Writes a single analysis/ whose src_loc is a GUI-loadable dict.
+        out = ax.export_from_run(run, overwrite=True)
+        self.assertEqual(out, os.path.join(run, "analysis"))
+        with open(os.path.join(out, "src_loc.yaml")) as f:
+            loaded = yaml.safe_load(f)
+        self.assertIsInstance(loaded, dict)
+        self.assertEqual(len(loaded["#tags"]), 4)
+
+    def test_positions_split_into_one_folder_per_position(self):
+        # A run WITH positions (flat ``_pos<N>`` layout) exports one dataset
+        # per position, each with the rounds as channels.
+        run = os.path.join(TEST_OUTPUT_DIR, "pw_run_pos")
+        for pos in (0, 1):
+            for r, name in ((0, "R1-Mito"), (1, "LifeAct"), (2, "R4-NPC")):
+                folder = "round{}_{}_pos{}_1".format(r, name, pos)
+                os.makedirs(os.path.join(run, folder), exist_ok=True)
+        groups = ax.analysis_groups_from_run(run, dataset_name="cell 1")
+        self.assertEqual([g[0] for g in groups], ["pos0", "pos1"])
+        # Same round at different positions -> same channel tag within its FOV.
+        self.assertEqual(groups[0][1], groups[1][1])
+        self.assertEqual(len(groups[0][1]), 3)
+        out = ax.export_from_run(run, overwrite=True)
+        self.assertEqual(out, os.path.join(run, "analysis"))
+        self.assertEqual(sorted(os.listdir(out)), ["pos0", "pos1"])
+        for sub in ("pos0", "pos1"):
+            with open(os.path.join(out, sub, "src_loc.yaml")) as f:
+                loaded = yaml.safe_load(f)
+            self.assertIsInstance(loaded, dict)
+            self.assertEqual(len(loaded["#tags"]), 3)
+
+    def _mk_dataset(self, *parts):
+        d = os.path.join(*parts)
+        os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, "x_NDTiffStack.tif"), "w").close()
+
+    def test_nested_by_position_layout_groups_by_position(self):
+        # pos<N>/<round> nesting: one group per position, rounds as channels.
+        run = os.path.join(TEST_OUTPUT_DIR, "pw_run_bypos")
+        for pos in (0, 1):
+            for rnd in ("round0_R1", "round1_R2"):
+                self._mk_dataset(run, "pos{}".format(pos), rnd)
+        groups = ax.analysis_groups_from_run(run, dataset_name="cell 1")
+        self.assertEqual([g[0] for g in groups], ["pos0", "pos1"])
+        self.assertEqual(
+            groups[0][1], ["cell 1_round0_R1", "cell 1_round1_R2"]
+        )
+
+    def test_nested_by_round_layout_groups_by_position(self):
+        # <round>/pos<N> nesting: still grouped by position, not by round.
+        run = os.path.join(TEST_OUTPUT_DIR, "pw_run_byround")
+        for rnd in ("round0_R1", "round1_R2"):
+            for pos in (0, 1):
+                self._mk_dataset(run, rnd, "pos{}".format(pos))
+        groups = ax.analysis_groups_from_run(run, dataset_name="cell 1")
+        self.assertEqual([g[0] for g in groups], ["pos0", "pos1"])
+        self.assertEqual(len(groups[0][1]), 2)
+
+    def test_unpositioned_datasets_not_dropped_in_multiposition_run(self):
+        # A tag-less dataset alongside positioned ones must be exported, not
+        # silently dropped.
+        run = os.path.join(TEST_OUTPUT_DIR, "pw_run_mixed")
+        for pos in (0, 1):
+            self._mk_dataset(run, "round0_R1_pos{}_1".format(pos))
+        self._mk_dataset(run, "reference_1")
+        groups = ax.analysis_groups_from_run(run, dataset_name="cell 1")
+        labels = [g[0] for g in groups]
+        self.assertEqual(labels, ["pos0", "pos1", "unpositioned"])
+        self.assertEqual(groups[-1][1], ["cell 1_reference_1"])
+
 
 class ServiceExportTest(unittest.TestCase):
     def test_export_from_last_run_dir(self):
