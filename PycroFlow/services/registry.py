@@ -71,6 +71,34 @@ def registry_client_from_env(*, buffer_path: str | None = None):
     return client
 
 
+# Short HTTP timeout for the one-shot synchronous setup_config registration,
+# so an unreachable-but-configured registry can't stall run start (overridable
+# via PYCROFLOW_REGISTRY_SYNC_TIMEOUT). The registry library defaults to 10s.
+DEFAULT_SYNC_TIMEOUT_S = 3.0
+
+
+def _sync_timeout_from_env() -> float:
+    """Resolve the synchronous-client HTTP timeout (seconds).
+
+    ``PYCROFLOW_REGISTRY_SYNC_TIMEOUT`` overrides the default; a missing,
+    empty, non-numeric, or non-positive value falls back to
+    :data:`DEFAULT_SYNC_TIMEOUT_S`.
+    """
+    raw = os.environ.get("PYCROFLOW_REGISTRY_SYNC_TIMEOUT")
+    if not raw:
+        return DEFAULT_SYNC_TIMEOUT_S
+    try:
+        value = float(raw)
+    except ValueError:
+        logger.warning(
+            "registry: ignoring non-numeric "
+            "PYCROFLOW_REGISTRY_SYNC_TIMEOUT={!r}",
+            raw,
+        )
+        return DEFAULT_SYNC_TIMEOUT_S
+    return value if value > 0 else DEFAULT_SYNC_TIMEOUT_S
+
+
 def sync_registry_client_from_env():
     """Build a *synchronous* ``RegistryClient`` from the environment.
 
@@ -83,6 +111,14 @@ def sync_registry_client_from_env():
     return an id different from any client-stamped one, which the buffered
     client discards). Run-logging stays on the buffered client; this is a
     one-shot at run start.
+
+    The client is given a **short HTTP timeout** (``PYCROFLOW_REGISTRY_SYNC_TIMEOUT``
+    seconds, default ``DEFAULT_SYNC_TIMEOUT_S``) rather than the library's 10s
+    default: this call sits on the run-start path (and, from the GUI, the GUI
+    thread), so a configured-but-unreachable registry must fail fast and let
+    the caller fall back to inline stamping instead of stalling the run. The
+    full registry timeout would re-introduce exactly the run-start stall the
+    buffered client exists to avoid.
 
     Returns
     -------
@@ -104,8 +140,9 @@ def sync_registry_client_from_env():
         )
         return None
     token = os.environ.get("PAINT_REGISTRY_TOKEN")
+    timeout = _sync_timeout_from_env()
     try:
-        return RegistryClient(url, token=token)
+        return RegistryClient(url, timeout=timeout, token=token)
     except Exception as exc:  # never let registry setup break a run
         logger.warning(
             "registry: could not start the synchronous client ({!r}); "

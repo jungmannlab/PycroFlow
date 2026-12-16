@@ -47,6 +47,15 @@ def _read_setup(setup_name: str | None) -> tuple[str, str, str] | None:
     return str(setup_name), text, digest
 
 
+def _inline_fields(name: str, text: str, digest: str) -> dict:
+    """Inline setup-provenance fields from already-read values (no re-read)."""
+    return {
+        "microscope_id": name,
+        "config_yaml": text,
+        "extra": {"setup_sha256": digest},
+    }
+
+
 def setup_acquisition_fields(setup_name: str | None) -> dict:
     """Acquisition-run fields that reference the active microscope setup inline.
 
@@ -70,12 +79,7 @@ def setup_acquisition_fields(setup_name: str | None) -> dict:
     read = _read_setup(setup_name)
     if read is None:
         return {}
-    name, text, digest = read
-    return {
-        "microscope_id": name,
-        "config_yaml": text,
-        "extra": {"setup_sha256": digest},
-    }
+    return _inline_fields(*read)
 
 
 def register_setup_config_fields(setup_name: str | None, client: Any) -> dict:
@@ -101,7 +105,7 @@ def register_setup_config_fields(setup_name: str | None, client: Any) -> dict:
         return {}
     name, text, digest = read
     if client is None:
-        return setup_acquisition_fields(setup_name)
+        return _inline_fields(name, text, digest)
     try:
         resp = client.register_setup_config(
             name=name, content_hash=digest, config_yaml=text, label=digest[:12]
@@ -114,13 +118,13 @@ def register_setup_config_fields(setup_name: str | None, client: Any) -> dict:
             name,
             exc,
         )
-        return setup_acquisition_fields(setup_name)
+        return _inline_fields(name, text, digest)
     if not setup_config_id:
         logger.debug(
             "setup_config: no id returned for {!r}; falling back to inline",
             name,
         )
-        return setup_acquisition_fields(setup_name)
+        return _inline_fields(name, text, digest)
     return {"microscope_id": name, "setup_config_id": setup_config_id}
 
 
