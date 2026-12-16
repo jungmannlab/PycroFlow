@@ -109,14 +109,17 @@ def _selfcheck():
 def main():
     # MUST be the very first thing in the frozen entry point. The live-analysis
     # compute backend spawns worker processes (multiprocessing 'spawn'); in a
-    # PyInstaller one-file build each spawned child re-executes this exe, so
-    # without freeze_support() every worker would re-run main() and open a whole
-    # new PycroFlow GUI — the "several instances appear when a run starts" bug.
-    # freeze_support() makes a spawned child run its worker bootstrap and exit
-    # instead of reaching the GUI launch below; it is a no-op when not frozen.
-    import multiprocessing
+    # PyInstaller one-file build each helper the stdlib launches re-executes this
+    # exe, so without a guard they re-run main() and open a whole new PycroFlow
+    # GUI — the "a second instance pops up when a run starts" bug.
+    #
+    # freeze_support() reroutes the '--multiprocessing-fork' worker children, but
+    # NOT the resource-tracker, which is launched as `exe -c "<code>"`; that one
+    # falls through to the GUI below. _mp_guard.install() does both: it calls
+    # freeze_support() and runs-then-exits the '-c' helper. No-op when not frozen.
+    from PycroFlow._mp_guard import install as _install_mp_guard
 
-    multiprocessing.freeze_support()
+    _install_mp_guard()
 
     home = _user_dir()
     os.makedirs(home, exist_ok=True)

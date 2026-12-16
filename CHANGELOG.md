@@ -72,6 +72,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Frozen GUI no longer spawns a second PycroFlow window when a run starts.**
+  The live-analysis compute backend uses multiprocessing `spawn`; in the
+  one-file Windows build every helper the stdlib launches re-executes the exe.
+  `freeze_support()` already rerouted the worker children, but **not** the
+  multiprocessing *resource tracker*, which is launched as `exe -c "<code>"`
+  and fell through to the GUI launch — opening a stray second window. A new
+  `PycroFlow._mp_guard.install()` (called first in the frozen launcher) runs
+  that `-c` helper and exits instead. No-op for source/pip runs.
 - **picasso-workflow export now groups multi-position runs by position.** The
   analysis-folder export is now position-aware: a run *without* positions
   stays one dataset whose channels are the imager rounds (e.g. a 4-round
