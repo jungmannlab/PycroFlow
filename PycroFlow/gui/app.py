@@ -31,6 +31,61 @@ def _app_icon():
     return QIcon(str(Path(__file__).resolve().parent / "pycroflow.ico"))
 
 
+def _make_splash():
+    """A branded splash shown while the (slow) main window is built.
+
+    Building the main window instantiates every tab and synchronously loads
+    the default microscope setup, which can take several seconds on a real rig
+    — long enough that an operator double-clicking the icon isn't sure the
+    launch worked. The splash paints immediately (before that work starts) so
+    there is instant feedback. Best-effort: any failure returns ``None`` and
+    startup proceeds without it.
+    """
+    try:
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtGui import QColor, QFont, QPainter, QPixmap
+        from PyQt6.QtWidgets import QSplashScreen
+
+        width, height = 480, 280
+        pm = QPixmap(width, height)
+        pm.fill(QColor("#17181c"))  # V0.8 charcoal base (matches the theme)
+        painter = QPainter(pm)
+        try:
+            # Droplet logo, centred near the top.
+            painter.drawPixmap(
+                (width - 96) // 2, 44, _app_icon().pixmap(96, 96)
+            )
+            painter.setPen(QColor("#f9e2af"))  # gold accent
+            title = QFont()
+            title.setPointSize(26)
+            title.setBold(True)
+            painter.setFont(title)
+            painter.drawText(
+                0, 150, width, 40, Qt.AlignmentFlag.AlignHCenter, "PycroFlow"
+            )
+            painter.setPen(QColor("#9aa0ac"))
+            sub = QFont()
+            sub.setPointSize(10)
+            painter.setFont(sub)
+            version = getattr(PycroFlow, "__version__", "")
+            painter.drawText(
+                0,
+                194,
+                width,
+                24,
+                Qt.AlignmentFlag.AlignHCenter,
+                "v{}".format(version) if version else "",
+            )
+        finally:
+            painter.end()
+
+        splash = QSplashScreen(pm)
+        splash.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        return splash
+    except Exception:  # pragma: no cover - splash is purely cosmetic
+        return None
+
+
 def build_main_window():
     """Construct services + the main window (no event loop). Separated from
     :func:`main` so tests can build the window headless."""
@@ -85,7 +140,24 @@ def main(argv=None):
     from PycroFlow.gui.live.theme import apply_live_theme
 
     apply_live_theme(app)
+
+    # Bridge the (slow) main-window construction with instant visual feedback.
+    splash = _make_splash()
+    if splash is not None:
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtGui import QColor
+
+        splash.show()
+        splash.showMessage(
+            "Loading…",
+            int(Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter),
+            QColor("#d6d8de"),
+        )
+        app.processEvents()  # force an immediate paint before the heavy work
+
     window = build_main_window()
+    if splash is not None:
+        splash.finish(window)
     window.show()
     # PyQt6 renamed QApplication.exec_() to exec() (exec_ is gone).
     return app.exec()
