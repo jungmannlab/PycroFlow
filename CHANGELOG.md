@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Frozen GUI no longer spawns a second PycroFlow window when a run starts.**
+  The live-analysis compute backend uses multiprocessing `spawn`; in the
+  one-file Windows build every helper the stdlib launches re-executes the exe.
+  `freeze_support()` already rerouted the worker children, but **not** the
+  multiprocessing *resource tracker*, which is launched as `exe -c "<code>"`
+  and fell through to the GUI launch — opening a stray second window. A new
+  `PycroFlow._mp_guard.install()` (called first in the frozen launcher) runs
+  that `-c` helper and exits instead. No-op for source/pip runs.
+
 ### Changed
 
 - **Microscope setup is now registered once per run (deduped), not stamped on
