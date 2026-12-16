@@ -14,6 +14,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   construction + setup load so a double-click gives instant feedback instead of
   an apparent hang. Best-effort and purely cosmetic — any failure to build it
   is swallowed and startup proceeds unchanged.
+- **Volume-over-protocol preview in the Fluid tab.** A new panel (under the
+  live schematic) plots the simulated per-step volumes of the loaded Run
+  Sequence: a top chart of every reservoir's cumulative draw plus waste, and a
+  separate, more prominent chart below it for the sample chamber with its
+  capacity drawn as a dashed line — so the overflow-prone sample curve is never
+  buried under the reservoir lines. Refreshes on translate and whenever the tab
+  is shown; a header line flags the peak sample volume and any overflow.
+  Dependency-free (`QPainter`, no matplotlib), consistent with the Imaging
+  tab's drift plot.
+- **Sample-overflow safety check.** The Experiment Design's fluid settings gain
+  a `sample_capacity` (max volume the sample chamber holds) and a
+  `sample_initial_volume`. When a capacity is set, translating the design now
+  simulates the per-step sample volume (`PycroFlow.protocols.volume_simulation`,
+  using the same extraction-factor bookkeeping the fluid system uses) and
+  **refuses to build a protocol that would overflow the chamber**, naming the
+  offending step and the amount over. Opt-in — leaving `sample_capacity` empty
+  skips the check, so existing designs are unaffected. Also clarifies the
+  per-round top-up (`vol_reagent_post`) tooltip: it is injected once **per
+  round** (N rounds ⇒ N×), which is distinct from the experiment block's
+  single end-of-run `final_topup`.
 
 ### Changed
 

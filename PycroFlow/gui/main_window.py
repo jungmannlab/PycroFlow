@@ -392,6 +392,7 @@ class PycroFlowMainWindow(QMainWindow):
             fluid_progress=lambda: self._experiment_service.step_progress().get(
                 "fluid"
             ),
+            experiment_service=self._experiment_service,
         )
         self.imaging_tab = ImagingTab(
             self._system_service,
@@ -439,6 +440,11 @@ class PycroFlowMainWindow(QMainWindow):
         self.tabs.addTab(self.monet_tab, "Monet")
         self.tabs.addTab(self.setup_editor_tab, "Setup")
         self.tabs.addTab(self.doctor_tab, "Doctor")
+
+        # Recompute the Fluid tab's volume preview whenever it's brought to the
+        # front, so a just-loaded/translated protocol is always reflected
+        # without threading a load callback through the service.
+        self.tabs.currentChanged.connect(self._on_tab_changed)
 
         # The replay scrubber lives ABOVE the tabs so a finished/opened run can
         # be scrubbed while viewing ANY tab's data (the controller's sinks drive
@@ -506,6 +512,10 @@ class PycroFlowMainWindow(QMainWindow):
         # If a design is already loaded, connect for the new setup.
         if self._experiment_service.experiment_design:
             self._autoconnect()
+
+    def _on_tab_changed(self, index):
+        if self.tabs.widget(index) is self.fluid_tab:
+            self.fluid_tab.refresh_volumes()
 
     def _on_design_changed(self):
         # Fluid is connected to the setup's full manifold independently of the
@@ -1034,6 +1044,7 @@ class PycroFlowMainWindow(QMainWindow):
         """
         self._autoconnect()
         self._sync_fluid_design()
+        self.fluid_tab.refresh_volumes()
         self.tabs.setCurrentWidget(self.run_sequence_tab)
 
     def _sync_fluid_design(self):
