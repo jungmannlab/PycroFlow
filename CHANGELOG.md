@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Startup splash screen.** The GUI now shows a branded splash (logo +
+  version) the moment it launches, bridging the several-second main-window
+  construction + setup load so a double-click gives instant feedback instead of
+  an apparent hang. Best-effort and purely cosmetic — any failure to build it
+  is swallowed and startup proceeds unchanged.
 - **Volume-over-protocol preview in the Fluid tab.** A new panel (under the
   live schematic) plots the simulated per-step volumes of the loaded Run
   Sequence: a top chart of every reservoir's cumulative draw plus waste, and a
