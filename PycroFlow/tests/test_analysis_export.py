@@ -197,6 +197,45 @@ class DeriveFromRunTest(unittest.TestCase):
             self.assertIsInstance(loaded, dict)
             self.assertEqual(len(loaded["#tags"]), 3)
 
+    def _mk_dataset(self, *parts):
+        d = os.path.join(*parts)
+        os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, "x_NDTiffStack.tif"), "w").close()
+
+    def test_nested_by_position_layout_groups_by_position(self):
+        # pos<N>/<round> nesting: one group per position, rounds as channels.
+        run = os.path.join(TEST_OUTPUT_DIR, "pw_run_bypos")
+        for pos in (0, 1):
+            for rnd in ("round0_R1", "round1_R2"):
+                self._mk_dataset(run, "pos{}".format(pos), rnd)
+        groups = ax.analysis_groups_from_run(run, dataset_name="cell 1")
+        self.assertEqual([g[0] for g in groups], ["pos0", "pos1"])
+        self.assertEqual(
+            groups[0][1], ["cell 1_round0_R1", "cell 1_round1_R2"]
+        )
+
+    def test_nested_by_round_layout_groups_by_position(self):
+        # <round>/pos<N> nesting: still grouped by position, not by round.
+        run = os.path.join(TEST_OUTPUT_DIR, "pw_run_byround")
+        for rnd in ("round0_R1", "round1_R2"):
+            for pos in (0, 1):
+                self._mk_dataset(run, rnd, "pos{}".format(pos))
+        groups = ax.analysis_groups_from_run(run, dataset_name="cell 1")
+        self.assertEqual([g[0] for g in groups], ["pos0", "pos1"])
+        self.assertEqual(len(groups[0][1]), 2)
+
+    def test_unpositioned_datasets_not_dropped_in_multiposition_run(self):
+        # A tag-less dataset alongside positioned ones must be exported, not
+        # silently dropped.
+        run = os.path.join(TEST_OUTPUT_DIR, "pw_run_mixed")
+        for pos in (0, 1):
+            self._mk_dataset(run, "round0_R1_pos{}_1".format(pos))
+        self._mk_dataset(run, "reference_1")
+        groups = ax.analysis_groups_from_run(run, dataset_name="cell 1")
+        labels = [g[0] for g in groups]
+        self.assertEqual(labels, ["pos0", "pos1", "unpositioned"])
+        self.assertEqual(groups[-1][1], ["cell 1_reference_1"])
+
 
 class ServiceExportTest(unittest.TestCase):
     def test_export_from_last_run_dir(self):

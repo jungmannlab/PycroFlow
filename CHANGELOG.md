@@ -17,9 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `..._pos<N>`) now writes one self-contained `analysis/pos<N>/` folder per
   position, each a one-cell / multi-channel export. Previously every
   position's rounds were flattened into a single group, so channels from
-  different fields of view were aligned together. A single multi-position
-  `src_loc.yaml` is deliberately not written — picasso-workflow's folder
-  loader reads it with `yaml.safe_load`, which rejects a multi-document file.
+  different fields of view were aligned together. Positions are detected in
+  every layout `plan_acquisition_targets` emits (flat `..._pos<N>` names and
+  the nested `pos<N>/<round>` / `<round>/pos<N>` folders), and any dataset
+  without a position tag in an otherwise multi-position run is exported under
+  an `unpositioned/` group rather than silently dropped. A single
+  multi-position `src_loc.yaml` is deliberately not written — picasso-workflow's
+  folder loader reads it with `yaml.safe_load`, which rejects a multi-document
+  file.
 
 ### Changed
 

@@ -312,14 +312,88 @@ def _scan_dataset_entries(run_dir):
             # file inside it (e.g. ``<prefix>_NDTiffStack.tif``), not the folder.
             entries.append((name, _dataset_movie_path(path) or path))
         elif name.lower().endswith(_MOVIE_SUFFIXES):
-            # strip a single/double extension (.ome.tif)
-            base = name
-            for suf in _MOVIE_SUFFIXES:
-                if base.lower().endswith(suf):
-                    base = base[: -len(suf)]
-                    break
-            entries.append((base, path))
+            entries.append((_strip_movie_ext(name), path))
     return entries
+
+
+def _strip_movie_ext(name):
+    """Drop a single/double movie extension (``.ome.tif`` / ``.tif`` / …)."""
+    for suf in _MOVIE_SUFFIXES:
+        if name.lower().endswith(suf):
+            return name[: -len(suf)]
+    return name
+
+
+def _has_subdir(path):
+    """True if ``path`` contains at least one child directory."""
+    try:
+        return any(
+            os.path.isdir(os.path.join(path, c)) for c in os.listdir(path)
+        )
+    except OSError:
+        return False
+
+
+def _dataset_leaves(run_dir, _depth=2):
+    """Yield ``(relpath, filepath)`` for every acquisition dataset under a run.
+
+    A dataset is a pycromanager dataset folder (resolved to its first image
+    file) or a top-level movie file. The nested multi-position layouts
+    (``<round>/pos<N>/`` and ``pos<N>/<round>/`` from
+    :func:`PycroFlow.imaging.plan_acquisition_targets`) nest datasets one level
+    down, so a plain container folder (no image of its own but holding
+    sub-folders) is recursed into — up to ``_depth`` levels — and its leaves
+    carry the full relative path. ``supporting_data`` / ``analysis`` and
+    dotfiles are skipped at every level.
+    """
+    leaves = []
+    try:
+        names = sorted(os.listdir(run_dir))
+    except OSError:
+        return leaves
+    for name in names:
+        if name in _NON_DATASET_ENTRIES or name.startswith("."):
+            continue
+        path = os.path.join(run_dir, name)
+        if os.path.isdir(path):
+            movie = _dataset_movie_path(path)
+            if movie is not None:
+                leaves.append((name, movie))
+            elif _depth > 0 and _has_subdir(path):
+                for rel, fpath in _dataset_leaves(path, _depth - 1):
+                    leaves.append((os.path.join(name, rel), fpath))
+            else:
+                # No image and no sub-folders: keep the folder as a fallback
+                # path (matches the flat-scan behaviour for an empty dataset).
+                leaves.append((name, path))
+        elif name.lower().endswith(_MOVIE_SUFFIXES):
+            leaves.append((_strip_movie_ext(name), path))
+    return leaves
+
+
+def _split_position(relpath):
+    """Split a dataset relpath into ``(position, channel_key)``.
+
+    Handles the position tag wherever the imaging layout puts it: embedded in a
+    flat dataset-folder name (``round1_LifeAct_pos2_1``) or as a whole path
+    component of a nested layout (``pos2/round1_LifeAct`` or
+    ``round1_LifeAct/pos2``). ``position`` is ``None`` when no ``pos<N>`` tag is
+    present. ``channel_key`` is the remaining round identifier with the tag
+    removed, so the same round at different positions yields the same channel.
+    """
+    pos = None
+    channel_parts = []
+    for part in relpath.replace("\\", "/").split("/"):
+        whole = re.fullmatch(r"pos(\d+)", part)
+        if whole:
+            pos = int(whole.group(1))
+            continue
+        embedded = _POS_RE.search(part)
+        if embedded:
+            pos = int(embedded.group(1))
+            part = _POS_RE.sub("", part, count=1)
+        channel_parts.append(part)
+    return pos, "_".join(channel_parts)
 
 
 def analysis_groups_from_run(run_dir, dataset_name=DEFAULT_DATASET_NAME):
@@ -331,10 +405,13 @@ def analysis_groups_from_run(run_dir, dataset_name=DEFAULT_DATASET_NAME):
     * A run **without** multiple positions is a single group — every round
       folder is a channel of one dataset (e.g. a 4-round Exchange run → one
       ``cell 1`` with four channels).
-    * A run **with** positions (the default ``flat`` layout names each dataset
-      folder ``..._pos<N>``) splits into **one group per position**, each with
-      the rounds as channels — because aligning channels across different
-      positions is meaningless.
+    * A run **with** positions splits into **one group per position**, each
+      with the rounds as channels — aligning channels across different
+      positions is meaningless. Positions are detected in any of the layouts
+      :func:`PycroFlow.imaging.plan_acquisition_targets` emits (flat
+      ``..._pos<N>`` names, or nested ``pos<N>/<round>`` / ``<round>/pos<N>``).
+      Datasets with no position tag in an otherwise multi-position run are kept
+      as their own ``'unpositioned'`` group (and logged) rather than dropped.
 
     Parameters
     ----------
@@ -347,34 +424,36 @@ def analysis_groups_from_run(run_dir, dataset_name=DEFAULT_DATASET_NAME):
     -------
     list of (str or None, list of str, list of str)
         ``(label, tags, filepaths)`` per group. ``label`` is ``None`` for the
-        single no-position group and ``'pos<N>'`` per position otherwise.
-        Possibly empty when nothing was acquired.
+        single no-position group, ``'pos<N>'`` per position, or
+        ``'unpositioned'`` for tag-less datasets alongside positions. Possibly
+        empty when nothing was acquired.
     """
-    entries = _scan_dataset_entries(run_dir)
     by_pos = {}
-    has_positions = False
-    for name, path in entries:
-        match = _POS_RE.search(name)
-        if match:
-            has_positions = True
-            pos = int(match.group(1))
-            # Strip the _pos<N> tag so the SAME round at different positions
-            # becomes the same channel name within its position's group.
-            channel = _POS_RE.sub("", name, count=1)
-        else:
-            pos = None
-            channel = name
-        by_pos.setdefault(pos, []).append((channel, path))
+    for relpath, filepath in _dataset_leaves(run_dir):
+        pos, channel = _split_position(relpath)
+        by_pos.setdefault(pos, []).append((channel, filepath))
 
-    if not has_positions:
-        tags = ["{}_{}".format(dataset_name, n) for n, _ in entries]
-        return [(None, tags, [p for _, p in entries])]
-
-    groups = []
-    for pos in sorted(p for p in by_pos if p is not None):
-        items = by_pos[pos]
+    positions = sorted(p for p in by_pos if p is not None)
+    if not positions:
+        items = by_pos.get(None, [])
         tags = ["{}_{}".format(dataset_name, ch) for ch, _ in items]
-        groups.append(("pos{}".format(pos), tags, [p for _, p in items]))
+        return [(None, tags, [fp for _, fp in items])]
+
+    def _group(label, items):
+        tags = ["{}_{}".format(dataset_name, ch) for ch, _ in items]
+        return (label, tags, [fp for _, fp in items])
+
+    groups = [_group("pos{}".format(pos), by_pos[pos]) for pos in positions]
+    # Never silently drop datasets that carry no position tag in a
+    # multi-position run — export them together, loudly.
+    if None in by_pos:
+        logger.warning(
+            "analysis export: {} dataset(s) without a position tag in a "
+            "multi-position run — exported under 'unpositioned'.".format(
+                len(by_pos[None])
+            )
+        )
+        groups.append(_group("unpositioned", by_pos[None]))
     return groups
 
 
