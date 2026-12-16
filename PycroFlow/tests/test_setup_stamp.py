@@ -132,6 +132,18 @@ class TestRegisterSetupConfigFields(unittest.TestCase):
         self.assertEqual(register_setup_config_fields(None, client), {})
         self.assertEqual(client.calls, [])
 
+    def test_inline_fallback_reads_setup_only_once(self):
+        # The fallback must reuse the already-read YAML, not re-open + re-hash.
+        import PycroFlow.live_analysis.registry_payload as rp
+
+        real_read = rp._read_setup
+        with mock.patch.object(
+            rp, "_read_setup", side_effect=real_read
+        ) as spy:
+            fields = register_setup_config_fields("Rig", None)
+        self.assertEqual(fields["config_yaml"], self._text)
+        self.assertEqual(spy.call_count, 1)
+
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
