@@ -17,8 +17,24 @@ from unittest import mock
 from PycroFlow import configs
 from PycroFlow.live_analysis.registry_payload import (
     build_fov_payload,
+    register_setup_config_fields,
     setup_acquisition_fields,
 )
+
+
+class _FakeSyncClient:
+    """Records register_setup_config calls; returns a configurable id."""
+
+    def __init__(self, resp=None, raises=None):
+        self._resp = resp
+        self._raises = raises
+        self.calls = []
+
+    def register_setup_config(self, **fields):
+        self.calls.append(fields)
+        if self._raises is not None:
+            raise self._raises
+        return self._resp
 
 
 class TestSetupAcquisitionFields(unittest.TestCase):
@@ -65,6 +81,56 @@ class TestSetupAcquisitionFields(unittest.TestCase):
         self.assertEqual(
             row["extra"]["setup_sha256"], acq["extra"]["setup_sha256"]
         )
+
+
+class TestRegisterSetupConfigFields(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.mkdtemp(prefix="pf-sc-")
+        self.addCleanup(shutil.rmtree, self._tmp, ignore_errors=True)
+        p = mock.patch.dict(os.environ, {"PYCROFLOW_SETUPS_DIR": self._tmp})
+        p.start()
+        self.addCleanup(p.stop)
+        configs.save_setup("Rig", {"setup": "Rig", "emulated": False})
+        self._text = Path(configs.setup_path("Rig")).read_text(
+            encoding="utf-8"
+        )
+        self._digest = hashlib.sha256(self._text.encode("utf-8")).hexdigest()
+
+    def test_dedup_path_references_id_not_inline_yaml(self):
+        client = _FakeSyncClient(resp={"id": "SC123"})
+        fields = register_setup_config_fields("Rig", client)
+        self.assertEqual(
+            fields, {"microscope_id": "Rig", "setup_config_id": "SC123"}
+        )
+        self.assertNotIn("config_yaml", fields)
+        # It posted the YAML + content hash once.
+        self.assertEqual(len(client.calls), 1)
+        call = client.calls[0]
+        self.assertEqual(call["content_hash"], self._digest)
+        self.assertEqual(call["config_yaml"], self._text)
+        self.assertEqual(call["name"], "Rig")
+
+    def test_none_client_falls_back_to_inline(self):
+        fields = register_setup_config_fields("Rig", None)
+        self.assertEqual(fields["microscope_id"], "Rig")
+        self.assertEqual(fields["config_yaml"], self._text)
+        self.assertEqual(fields["extra"]["setup_sha256"], self._digest)
+
+    def test_client_error_falls_back_to_inline(self):
+        client = _FakeSyncClient(raises=RuntimeError("registry down"))
+        fields = register_setup_config_fields("Rig", client)
+        self.assertEqual(fields["config_yaml"], self._text)
+
+    def test_no_id_in_response_falls_back_to_inline(self):
+        client = _FakeSyncClient(resp={"ok": True})
+        fields = register_setup_config_fields("Rig", client)
+        self.assertEqual(fields["config_yaml"], self._text)
+
+    def test_unknown_setup_is_noop(self):
+        client = _FakeSyncClient(resp={"id": "SC9"})
+        self.assertEqual(register_setup_config_fields("NoSuchRig", client), {})
+        self.assertEqual(register_setup_config_fields(None, client), {})
+        self.assertEqual(client.calls, [])
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -26,24 +26,14 @@ from loguru import logger
 from PycroFlow.live_analysis.run_id import new_run_id
 
 
-def setup_acquisition_fields(setup_name: str | None) -> dict:
-    """Acquisition-run fields that reference the active microscope setup.
+def _read_setup(setup_name: str | None) -> tuple[str, str, str] | None:
+    """Read the active setup YAML; return ``(name, text, sha256)`` or None.
 
-    Reads the resolved on-disk setup YAML (user-local-first, via
-    :func:`PycroFlow.configs.setup_path`) and returns the fields that pin it to
-    the run — so a dataset's provenance records *which* rig config produced it,
-    content-addressed for later de-dup / a registry ``setup_config`` endpoint:
-
-    * ``microscope_id`` — the setup name;
-    * ``config_yaml`` — the full setup YAML text (stored verbatim);
-    * ``extra`` — ``{"setup_sha256": <hex>}``, the SHA-256 of that text (the
-      stable "version" of this local setup).
-
-    Best-effort: an empty/unknown/unreadable ``setup_name`` returns ``{}`` so
+    Best-effort: an empty/unknown/unreadable ``setup_name`` returns None so
     stamping never breaks a run or a registry post.
     """
     if not setup_name:
-        return {}
+        return None
     from PycroFlow import configs
 
     try:
@@ -52,13 +42,86 @@ def setup_acquisition_fields(setup_name: str | None) -> dict:
         logger.debug(
             "setup stamp: could not read setup {!r} ({!r})", setup_name, exc
         )
-        return {}
+        return None
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return str(setup_name), text, digest
+
+
+def setup_acquisition_fields(setup_name: str | None) -> dict:
+    """Acquisition-run fields that reference the active microscope setup inline.
+
+    Reads the resolved on-disk setup YAML (user-local-first, via
+    :func:`PycroFlow.configs.setup_path`) and returns the fields that pin it to
+    the run — so a dataset's provenance records *which* rig config produced it,
+    content-addressed:
+
+    * ``microscope_id`` — the setup name;
+    * ``config_yaml`` — the full setup YAML text (stored verbatim);
+    * ``extra`` — ``{"setup_sha256": <hex>}``, the SHA-256 of that text (the
+      stable "version" of this local setup).
+
+    This stamps the whole YAML onto *every* acquisition_run; the deduplicating
+    :func:`register_setup_config_fields` is preferred when a synchronous
+    registry client is available. Kept as the fallback (and for the golden
+    test).
+
+    Best-effort: an empty/unknown/unreadable ``setup_name`` returns ``{}``.
+    """
+    read = _read_setup(setup_name)
+    if read is None:
+        return {}
+    name, text, digest = read
     return {
-        "microscope_id": str(setup_name),
+        "microscope_id": name,
         "config_yaml": text,
         "extra": {"setup_sha256": digest},
     }
+
+
+def register_setup_config_fields(setup_name: str | None, client: Any) -> dict:
+    """Register the active setup once and reference it by id, not inline YAML.
+
+    Posts the setup YAML to the registry's deduplicating ``/setup_config``
+    endpoint (keyed on the SHA-256 ``content_hash``) through a **synchronous**
+    ``client``, then returns the acquisition_run fields that *reference* it:
+
+    * ``microscope_id`` — the setup name (kept for queries without a join);
+    * ``setup_config_id`` — the server id of the deduped setup_config row.
+
+    So the full YAML is stored once per distinct setup version instead of on
+    every FOV's acquisition_run.
+
+    Falls back to :func:`setup_acquisition_fields` (inline YAML stamping) when
+    ``client`` is None (no synchronous registry), the endpoint is unavailable,
+    or it returns no id — provenance is recorded either way. An empty/unknown
+    setup returns ``{}``. Best-effort: never raises.
+    """
+    read = _read_setup(setup_name)
+    if read is None:
+        return {}
+    name, text, digest = read
+    if client is None:
+        return setup_acquisition_fields(setup_name)
+    try:
+        resp = client.register_setup_config(
+            name=name, content_hash=digest, config_yaml=text, label=digest[:12]
+        )
+        setup_config_id = resp.get("id") if isinstance(resp, dict) else None
+    except Exception as exc:  # noqa: BLE001 - dedup is best-effort
+        logger.debug(
+            "setup_config: register failed for {!r} ({!r}); "
+            "falling back to inline stamping",
+            name,
+            exc,
+        )
+        return setup_acquisition_fields(setup_name)
+    if not setup_config_id:
+        logger.debug(
+            "setup_config: no id returned for {!r}; falling back to inline",
+            name,
+        )
+        return setup_acquisition_fields(setup_name)
+    return {"microscope_id": name, "setup_config_id": setup_config_id}
 
 
 def _ensure_id(fields: dict) -> str:

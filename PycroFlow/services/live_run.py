@@ -71,7 +71,10 @@ from PycroFlow.services.imaging_config import (
     camera_info_for,
     live_options_for,
 )
-from PycroFlow.services.registry import registry_client_from_env
+from PycroFlow.services.registry import (
+    registry_client_from_env,
+    sync_registry_client_from_env,
+)
 
 _DISABLE_VALUES = ("0", "off", "false", "no")
 
@@ -86,6 +89,9 @@ class LiveRunCoordinator:
 
     # Seam for tests: replace with a stub factory to inject a mock registry.
     registry_client_factory = staticmethod(registry_client_from_env)
+    # Synchronous client for the one-shot setup_config registration (the
+    # buffered client discards the deduped id). Seam for tests.
+    sync_registry_client_factory = staticmethod(sync_registry_client_from_env)
 
     def __init__(self):
         self._service = None
@@ -97,9 +103,10 @@ class LiveRunCoordinator:
         self._experiment_id: str | None = None
         self._camera_info: dict = {}
         self._options: dict = {}
-        # Setup-provenance fields (microscope_id / config_yaml / sha256) stamped
-        # onto each FOV's acquisition_run; computed once per run from the active
-        # setup. Empty when no setup / unreadable (stamping is best-effort).
+        # Setup-provenance fields (microscope_id + setup_config_id, or inline
+        # config_yaml/sha256 as fallback) stamped onto each FOV's
+        # acquisition_run; computed once per run from the active setup. Empty
+        # when no setup / unreadable (stamping is best-effort).
         self._setup_acq_fields: dict = {}
         # Per-FOV pipeline: the acquisition thread enqueues (cfg, name)
         # tasks; one consumer thread runs them in order (see module
@@ -211,13 +218,34 @@ class LiveRunCoordinator:
         self._experiment_id = self._log_experiment(
             design, setup_name, sequence_modified
         )
-        # Content-hash the active setup once; stamped onto each acquisition_run
-        # so a dataset references the exact rig config that produced it.
+        # Reference the active setup on each acquisition_run. Preferred path:
+        # register it once via the deduplicating /setup_config endpoint and
+        # stamp only the returned setup_config_id. Falls back to inline YAML
+        # stamping when no synchronous registry is available (see
+        # register_setup_config_fields).
         from PycroFlow.live_analysis.registry_payload import (
-            setup_acquisition_fields,
+            register_setup_config_fields,
         )
 
-        self._setup_acq_fields = setup_acquisition_fields(setup_name)
+        try:
+            sync_client = self.sync_registry_client_factory()
+        except Exception as exc:  # noqa: BLE001 - factory must not stop us
+            logger.warning(
+                "sync registry client factory raised: {!r}".format(exc)
+            )
+            sync_client = None
+        try:
+            self._setup_acq_fields = register_setup_config_fields(
+                setup_name, sync_client
+            )
+        finally:
+            if sync_client is not None:
+                close = getattr(sync_client, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:  # noqa: BLE001 - best-effort cleanup
+                        pass
         # One consumer for the whole run: FOVs never overlap, and the
         # acquisition thread never joins anything.
         self._fov_tasks = queue.Queue()
@@ -402,9 +430,9 @@ class LiveRunCoordinator:
         save_dir = acquisition_config.get("save_dir")
         if save_dir:
             acquisition_fields["raw_data_path"] = save_dir
-        # Setup provenance (microscope_id / config_yaml / setup_sha256), computed
-        # once per run; the acquisition_run id is the run_id, so re-stamping it
-        # each FOV is an idempotent upsert of the same values.
+        # Setup provenance (microscope_id + setup_config_id, or inline YAML),
+        # computed once per run; the acquisition_run id is the run_id, so
+        # re-stamping it each FOV is an idempotent upsert of the same values.
         acquisition_fields.update(self._setup_acq_fields)
         cfg = build_fov_config(
             opts,

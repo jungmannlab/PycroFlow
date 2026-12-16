@@ -42,7 +42,10 @@ dependencies = [
     # name fails a fresh install (only worked in the dev container because the
     # registry is editable-installed there). Bump the tag as new registry
     # releases land; move to a PyPI version spec if it's ever published.
-    "picasso-registry[client] @ git+https://github.com/jungmannlab/picasso-registry.git@v0.1.0",
+    # v0.9.0 carries the deduplicating /setup_config endpoint +
+    # register_setup_config() client helper (WP-SETUP-WIZARD) PycroFlow now
+    # calls once per run.
+    "picasso-registry[client] @ git+https://github.com/jungmannlab/picasso-registry.git@v0.9.0",
     # WP-4: sortable run_id minting (matches the registry's ULID convention;
     # also pulled by picasso-registry[client], kept explicit for clarity).
     "python-ulid>=2",

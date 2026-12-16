@@ -304,6 +304,38 @@ class TestLiveRunCoordinator(unittest.TestCase):
             self.assertEqual(cov["frames_missing"], 0)
         self.assertTrue(registry.closed)
 
+    def test_setup_config_dedup_references_id_not_inline_yaml(self):
+        # With a synchronous client available, the run registers the setup
+        # once and stamps only setup_config_id (not the full YAML) per FOV.
+        class _SyncClient:
+            def __init__(self):
+                self.calls = 0
+
+            def register_setup_config(self, **fields):
+                self.calls += 1
+                return {"id": "SETUP-CFG-1"}
+
+        sync = _SyncClient()
+        registry = _StubRegistry()
+        coord = LiveRunCoordinator()
+        coord.registry_client_factory = staticmethod(lambda: registry)
+        coord.sync_registry_client_factory = staticmethod(lambda: sync)
+        imaging = emu.EmulatedImagingSystem()
+        run_id = coord.start_run(
+            imaging_system=imaging,
+            design={"base_name": "t", "experiment": {"type": "Exchange"}},
+            setup_name="Emulator",
+        )
+        self.assertIsNotNone(run_id)
+        imaging._on_entry({"$type": "acquire", "frames": 25, "message": "r1"})
+        self._wait_fov_records(registry, 1)
+        coord.stop_run(wait=True)
+        self.assertEqual(sync.calls, 1)  # registered once per run
+        for acq in registry.acquisitions:
+            self.assertEqual(acq["microscope_id"], "Emulator")
+            self.assertEqual(acq["setup_config_id"], "SETUP-CFG-1")
+            self.assertNotIn("config_yaml", acq)
+
     def test_early_abort_ends_fov_and_protocol_continues(self):
         registry = _StubRegistry()
         illu = FakeIllumination()
