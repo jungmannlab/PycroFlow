@@ -72,6 +72,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **picasso-workflow export now groups multi-position runs by position.** The
+  analysis-folder export is now position-aware: a run *without* positions
+  stays one dataset whose channels are the imager rounds (e.g. a 4-round
+  Exchange run → one `cell 1` with four channels — unchanged), while a run
+  *with* positions (the default `flat` layout names dataset folders
+  `..._pos<N>`) now writes one self-contained `analysis/pos<N>/` folder per
+  position, each a one-cell / multi-channel export. Previously every
+  position's rounds were flattened into a single group, so channels from
+  different fields of view were aligned together. Positions are detected in
+  every layout `plan_acquisition_targets` emits (flat `..._pos<N>` names and
+  the nested `pos<N>/<round>` / `<round>/pos<N>` folders), and any dataset
+  without a position tag in an otherwise multi-position run is exported under
+  an `unpositioned/` group rather than silently dropped. A single
+  multi-position `src_loc.yaml` is deliberately not written — picasso-workflow's
+  folder loader reads it with `yaml.safe_load`, which rejects a multi-document
+  file.
 - **Live-render no longer OOMs on a bad localization extent.** The per-FOV
   super-resolution render clamped oversampling but floored it at 1, so when the
   localization field itself exceeded the pixel cap (a wrong `info` Width/Height
