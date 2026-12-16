@@ -1,11 +1,17 @@
 """Tests for the per-step volume simulation + the build-time overflow gate."""
 
+import os
 import unittest
 
 import yaml
 
+import PycroFlow
 from PycroFlow.protocols.builder import ProtocolBuilder
 from PycroFlow.protocols.volume_simulation import simulate_volumes
+
+_EXCHANGE_4PLEX = os.path.join(
+    os.path.dirname(PycroFlow.__file__), "examples", "exchange_4plex.yaml"
+)
 
 
 def _fluid(entries, extractionfactor=1):
@@ -65,6 +71,28 @@ class TestSimulateVolumes(unittest.TestCase):
         self.assertEqual(t.sample, [300.0, 200.0])
         self.assertEqual(t.waste, [0.0, 100.0])
 
+    def test_strong_extraction_clamps_sample_at_zero(self):
+        # extractionfactor > 1 over-pumps to clear the chamber; it pulls air
+        # once empty and must not drive the level negative.
+        entries = [
+            {
+                "$type": "inject",
+                "reservoir_id": 0,
+                "volume": 800,
+                "extractionfactor": 6,
+            },  # nets -4000, clamps to 0
+            {
+                "$type": "inject",
+                "reservoir_id": 1,
+                "volume": 50,
+                "extractionfactor": 0,
+            },  # kept-in top-up -> 50
+        ]
+        t = simulate_volumes(
+            _fluid(entries, extractionfactor=6), sample_initial=50.0
+        )
+        self.assertEqual(t.sample, [50.0, 0.0, 50.0])
+
     def test_peak_and_overflow(self):
         entries = [
             {
@@ -110,7 +138,7 @@ class TestSimulateVolumes(unittest.TestCase):
 class TestOverflowGate(unittest.TestCase):
 
     def _config(self):
-        with open("PycroFlow/examples/exchange_4plex.yaml") as f:
+        with open(_EXCHANGE_4PLEX) as f:
             return yaml.safe_load(f)
 
     def test_builds_without_capacity(self):

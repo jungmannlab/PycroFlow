@@ -18,6 +18,13 @@ exactly, so the two never disagree:
   whole volume.
 * a ``pump_out`` of ``volume`` sends ``extractionfactor × volume`` to waste and
   removes exactly that from the chamber.
+
+The chamber is modelled as a tank clamped at a **floor of zero**: a strong
+extraction (``extractionfactor > 1``, used to fully clear the chamber between
+rounds) just empties it and then pulls air — it cannot drive the level negative.
+So the level oscillates between empty and the kept-in top-up volume, and only an
+un-extracted inject (a low ``extractionfactor`` top-up, or an open well where
+nothing is withdrawn) makes it climb toward overflow.
 * ``flush`` and ``air_chase`` carry no resolvable volume here (the wash volume
   lives in the design, not the entry; the air chase stops at the needle and
   never enters the chamber), so they are **net-zero** for the sample — the same
@@ -162,11 +169,13 @@ def simulate_volumes(
                 rid = entry.get("reservoir_id")
                 drawn[rid] = drawn.get(rid, 0.0) + vol
                 waste += ef * vol
-                sample += vol - ef * vol
+                # Clamp at empty: a strong extraction just pulls air once the
+                # chamber is dry, it can't make the level negative.
+                sample = max(0.0, sample + vol - ef * vol)
             elif type_ == "pump_out" and vol:
                 ef = _entry_ef(entry, default_ef)
                 waste += ef * vol
-                sample -= ef * vol
+                sample = max(0.0, sample - ef * vol)
             label = "{}: {}".format(i, type_ or "?")
         else:
             label = "{}: ?".format(i)

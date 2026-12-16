@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Volume-over-protocol preview in the Fluid tab.** A new panel (under the
+  live schematic) plots the simulated per-step volumes of the loaded Run
+  Sequence: a top chart of every reservoir's cumulative draw plus waste, and a
+  separate, more prominent chart below it for the sample chamber with its
+  capacity drawn as a dashed line — so the overflow-prone sample curve is never
+  buried under the reservoir lines. Refreshes on translate and whenever the tab
+  is shown; a header line flags the peak sample volume and any overflow.
+  Dependency-free (`QPainter`, no matplotlib), consistent with the Imaging
+  tab's drift plot.
 - **Sample-overflow safety check.** The Experiment Design's fluid settings gain
   a `sample_capacity` (max volume the sample chamber holds) and a
   `sample_initial_volume`. When a capacity is set, translating the design now

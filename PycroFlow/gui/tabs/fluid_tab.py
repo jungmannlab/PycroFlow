@@ -34,6 +34,7 @@ from PyQt6.QtWidgets import (
 from PycroFlow.gui.widgets.worker import run_in_background
 from PycroFlow.gui.widgets.fluid_schematic import FluidSchematic
 from PycroFlow.gui.widgets.clean_dialog import CleaningDialog
+from PycroFlow.gui.widgets.volume_plot import VolumePlot, PALETTE
 
 #: How often (ms) the live schematic re-reads cached valve/syringe state. The
 #: read issues no serial traffic, so this can stay brisk during a run.
@@ -56,10 +57,14 @@ class FluidTab(QWidget):
         system_service,
         on_connect=None,
         fluid_progress=None,
+        experiment_service=None,
         parent=None,
     ):
         super().__init__(parent)
         self._svc = system_service
+        # Optional: lets the tab preview per-step volumes from the loaded
+        # protocol + design (sample overflow risk). None = no volume preview.
+        self._exp = experiment_service
         self._on_connect = on_connect
         # Callable -> (elapsed, estimate, label) for the running fluid step, or
         # None. Drives the smooth syringe animation on the schematic.
@@ -137,7 +142,15 @@ class FluidTab(QWidget):
                 "ignored."
             )
         )
-        splitter.addWidget(schematic_box)
+        # Stack the schematic over a volume-preview panel so the critical
+        # sample curve is always visible, not buried under the controls.
+        right_split = QSplitter(Qt.Orientation.Vertical)
+        right_split.addWidget(schematic_box)
+        right_split.addWidget(self._build_volume_box())
+        right_split.setStretchFactor(0, 1)
+        right_split.setStretchFactor(1, 1)
+        right_split.setSizes([360, 320])
+        splitter.addWidget(right_split)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         splitter.setSizes([420, 560])
@@ -152,6 +165,7 @@ class FluidTab(QWidget):
         # Apply the initial reservoir selection's highlight now the schematic
         # exists (during control construction it did not yet).
         self._update_route_hint()
+        self.refresh_volumes()
 
     @staticmethod
     def _hint(text):
@@ -160,6 +174,127 @@ class FluidTab(QWidget):
         label.setWordWrap(True)
         label.setStyleSheet("color: gray;")
         return label
+
+    # --- volume preview -------------------------------------------------
+    def _build_volume_box(self):
+        """A panel previewing per-step volumes of the loaded protocol."""
+        box = QGroupBox("Volumes over protocol (preview)")
+        lay = QVBoxLayout(box)
+        self._vol_status = QLabel(
+            "Translate a design to preview sample / reservoir volumes."
+        )
+        self._vol_status.setWordWrap(True)
+        self._vol_status.setStyleSheet("color: #9aa0ac;")
+        lay.addWidget(self._vol_status)
+        self.reservoir_plot = VolumePlot(title="Reservoirs + waste")
+        self.sample_plot = VolumePlot(title="Sample chamber")
+        # The sample is the critical, overflow-prone curve: give it its own
+        # plot with more height so it is never buried among the reservoir lines.
+        lay.addWidget(self.reservoir_plot, 2)
+        lay.addWidget(self.sample_plot, 3)
+        return box
+
+    @staticmethod
+    def _reservoir_label_map(design):
+        """Map reservoir id -> human label from the design (names + specials)."""
+        names = {}
+        settings = ((design or {}).get("fluid") or {}).get("settings") or {}
+        for key, val in (settings.get("reservoir_names") or {}).items():
+            try:
+                if val:
+                    names[int(key)] = val
+            except (TypeError, ValueError):
+                continue
+        # special_names are stored name -> id; don't clobber a real name.
+        for name, rid in (settings.get("special_names") or {}).items():
+            try:
+                names.setdefault(int(rid), name)
+            except (TypeError, ValueError):
+                continue
+        return names
+
+    def refresh_volumes(self):
+        """Recompute the volume preview from the loaded protocol + design.
+
+        No-op when the tab has no experiment service. Clears the plots when no
+        protocol is loaded yet.
+        """
+        if self._exp is None:
+            return
+        protocol = getattr(self._exp, "protocol", None)
+        design = getattr(self._exp, "experiment_design", None) or {}
+        entries = ((protocol or {}).get("fluid") or {}).get("protocol_entries")
+        if not entries:
+            self.reservoir_plot.clear()
+            self.sample_plot.clear()
+            self._vol_status.setText(
+                "Translate a design to preview sample / reservoir volumes."
+            )
+            self._vol_status.setStyleSheet("color: #9aa0ac;")
+            return
+
+        settings = ((design.get("fluid") or {}).get("settings")) or {}
+        try:
+            capacity = settings.get("sample_capacity")
+            capacity = float(capacity) if capacity else None
+        except (TypeError, ValueError):
+            capacity = None
+        try:
+            initial = float(settings.get("sample_initial_volume") or 0)
+        except (TypeError, ValueError):
+            initial = 0.0
+
+        from PycroFlow.protocols.volume_simulation import simulate_volumes
+
+        trace = simulate_volumes(
+            protocol, sample_initial=initial, sample_capacity=capacity
+        )
+        labels = self._reservoir_label_map(design)
+
+        reservoir_series = []
+        for i, (rid, vals) in enumerate(
+            sorted(
+                trace.reservoirs.items(),
+                key=lambda kv: (kv[0] is None, kv[0]),
+            )
+        ):
+            name = labels.get(rid) or "res {}".format(rid)
+            reservoir_series.append(
+                {
+                    "name": name,
+                    "color": PALETTE[i % len(PALETTE)],
+                    "values": vals,
+                }
+            )
+        reservoir_series.append(
+            {"name": "waste", "color": "#9aa0ac", "values": trace.waste}
+        )
+        self.reservoir_plot.set_series(reservoir_series)
+
+        thr_label = "capacity {:.0f} µl".format(capacity) if capacity else ""
+        self.sample_plot.set_series(
+            [{"name": "sample", "color": "#f9e2af", "values": trace.sample}],
+            threshold=capacity,
+            threshold_label=thr_label,
+        )
+
+        over = trace.overflow_amount()
+        if over > 0:
+            self._vol_status.setText(
+                "⚠ Sample overflow: peaks at {:.0f} µl — {:.0f} µl over the "
+                "{:.0f} µl capacity.".format(trace.sample_peak, over, capacity)
+            )
+            self._vol_status.setStyleSheet(
+                "color: #e06c6c; font-weight: bold;"
+            )
+        else:
+            msg = "Sample peaks at {:.0f} µl.".format(trace.sample_peak)
+            if capacity:
+                msg += " Capacity {:.0f} µl.".format(capacity)
+            else:
+                msg += " Set a sample capacity to enable the overflow check."
+            self._vol_status.setText(msg)
+            self._vol_status.setStyleSheet("color: #9aa0ac;")
 
     def _build_tubing_group(self):
         box = QGroupBox("Tubing operations")
