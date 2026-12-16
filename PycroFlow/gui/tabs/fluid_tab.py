@@ -239,11 +239,16 @@ class FluidTab(QWidget):
             capacity = float(capacity) if capacity else None
         except (TypeError, ValueError):
             capacity = None
+        # Match the builder's overflow gate: a non-positive capacity is "no
+        # check", not a real limit.
+        if capacity is not None and capacity <= 0:
+            capacity = None
         try:
             initial = float(settings.get("sample_initial_volume") or 0)
         except (TypeError, ValueError):
             initial = 0.0
 
+        from PycroFlow.protocols.timing import format_volume
         from PycroFlow.protocols.volume_simulation import simulate_volumes
 
         trace = simulate_volumes(
@@ -271,7 +276,9 @@ class FluidTab(QWidget):
         )
         self.reservoir_plot.set_series(reservoir_series)
 
-        thr_label = "capacity {:.0f} µl".format(capacity) if capacity else ""
+        thr_label = (
+            "capacity {}".format(format_volume(capacity)) if capacity else ""
+        )
         self.sample_plot.set_series(
             [{"name": "sample", "color": "#f9e2af", "values": trace.sample}],
             threshold=capacity,
@@ -281,16 +288,22 @@ class FluidTab(QWidget):
         over = trace.overflow_amount()
         if over > 0:
             self._vol_status.setText(
-                "⚠ Sample overflow: peaks at {:.0f} µl — {:.0f} µl over the "
-                "{:.0f} µl capacity.".format(trace.sample_peak, over, capacity)
+                "⚠ Sample overflow: peaks at {} — {} over the {} "
+                "capacity.".format(
+                    format_volume(trace.sample_peak),
+                    format_volume(over),
+                    format_volume(capacity),
+                )
             )
             self._vol_status.setStyleSheet(
                 "color: #e06c6c; font-weight: bold;"
             )
         else:
-            msg = "Sample peaks at {:.0f} µl.".format(trace.sample_peak)
+            msg = "Sample peaks at {}.".format(
+                format_volume(trace.sample_peak)
+            )
             if capacity:
-                msg += " Capacity {:.0f} µl.".format(capacity)
+                msg += " Capacity {}.".format(format_volume(capacity))
             else:
                 msg += " Set a sample capacity to enable the overflow check."
             self._vol_status.setText(msg)
