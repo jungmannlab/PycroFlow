@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Startup splash screen.** The GUI now shows a branded splash (logo +
+  version) the moment it launches, bridging the several-second main-window
+  construction + setup load so a double-click gives instant feedback instead of
+  an apparent hang. Best-effort and purely cosmetic — any failure to build it
+  is swallowed and startup proceeds unchanged.
+
 ### Changed
 
 - **Microscope setup is now registered once per run (deduped), not stamped on
