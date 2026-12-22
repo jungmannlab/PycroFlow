@@ -51,6 +51,21 @@ _MOVIE_SUFFIXES = (".ome.tif", ".tif", ".tiff", ".nd2")
 _POS_RE = re.compile(r"_pos(\d+)")
 
 
+def _channel_tag(dataset_name, channel):
+    """Build a picasso-workflow ``"<dataset>_<channel>"`` tag.
+
+    picasso-workflow groups a flat tag list into datasets by splitting each tag
+    on its **last** underscore (``name.rsplit("_", 1)`` — see its GUI
+    ``_simple_to_tree`` / ``manual_to_workflow``): everything before is the
+    dataset, the final group is the channel. So every channel of one dataset
+    must share a dataset prefix and the channel part must carry **no**
+    underscore, else each round would be read as its own one-channel dataset.
+    The channel's underscores are therefore replaced with ``-`` so the only
+    underscore in the tag is the dataset/channel separator.
+    """
+    return "{}_{}".format(dataset_name, channel.replace("_", "-"))
+
+
 def single_dataset_modules():
     """The single-dataset workflow module list (``(name, params)`` tuples)."""
     return [
@@ -289,7 +304,7 @@ def analysis_targets_from_run(run_dir, dataset_name=DEFAULT_DATASET_NAME):
         ``(tags, filepaths)`` — possibly empty if nothing was acquired.
     """
     entries = _scan_dataset_entries(run_dir)
-    tags = ["{}_{}".format(dataset_name, n) for n, _ in entries]
+    tags = [_channel_tag(dataset_name, n) for n, _ in entries]
     filepaths = [p for _, p in entries]
     return tags, filepaths
 
@@ -436,11 +451,11 @@ def analysis_groups_from_run(run_dir, dataset_name=DEFAULT_DATASET_NAME):
     positions = sorted(p for p in by_pos if p is not None)
     if not positions:
         items = by_pos.get(None, [])
-        tags = ["{}_{}".format(dataset_name, ch) for ch, _ in items]
+        tags = [_channel_tag(dataset_name, ch) for ch, _ in items]
         return [(None, tags, [fp for _, fp in items])]
 
     def _group(label, items):
-        tags = ["{}_{}".format(dataset_name, ch) for ch, _ in items]
+        tags = [_channel_tag(dataset_name, ch) for ch, _ in items]
         return (label, tags, [fp for _, fp in items])
 
     groups = [_group("pos{}".format(pos), by_pos[pos]) for pos in positions]

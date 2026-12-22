@@ -124,9 +124,11 @@ class DeriveFromRunTest(unittest.TestCase):
         os.makedirs(os.path.join(run, "analysis"), exist_ok=True)
         open(os.path.join(run, "round3_R3.ome.tif"), "w").close()
         tags, paths = ax.analysis_targets_from_run(run, dataset_name="cell 1")
+        # The channel part carries no underscore (picasso-workflow splits the
+        # tag on its last "_"), so every channel shares the "cell 1" dataset.
         self.assertEqual(
             tags,
-            ["cell 1_round1_R1_1", "cell 1_round2_R2_1", "cell 1_round3_R3"],
+            ["cell 1_round1-R1-1", "cell 1_round2-R2-1", "cell 1_round3-R3"],
         )
         # A dataset folder points at the FIRST NDTiffStack file (not the folder,
         # not the _1 chunk).
@@ -211,7 +213,7 @@ class DeriveFromRunTest(unittest.TestCase):
         groups = ax.analysis_groups_from_run(run, dataset_name="cell 1")
         self.assertEqual([g[0] for g in groups], ["pos0", "pos1"])
         self.assertEqual(
-            groups[0][1], ["cell 1_round0_R1", "cell 1_round1_R2"]
+            groups[0][1], ["cell 1_round0-R1", "cell 1_round1-R2"]
         )
 
     def test_nested_by_round_layout_groups_by_position(self):
@@ -234,7 +236,24 @@ class DeriveFromRunTest(unittest.TestCase):
         groups = ax.analysis_groups_from_run(run, dataset_name="cell 1")
         labels = [g[0] for g in groups]
         self.assertEqual(labels, ["pos0", "pos1", "unpositioned"])
-        self.assertEqual(groups[-1][1], ["cell 1_reference_1"])
+        self.assertEqual(groups[-1][1], ["cell 1_reference-1"])
+
+    def test_tags_split_into_one_dataset_with_channels(self):
+        # picasso-workflow groups a flat tag list into datasets by splitting
+        # each tag on its LAST "_". A no-position multi-round run must therefore
+        # produce tags that all share ONE dataset prefix with distinct,
+        # underscore-free channels (regression for "loads as N datasets").
+        run = os.path.join(TEST_OUTPUT_DIR, "pw_run_tagsplit")
+        for name in ("round0_R1-Mito_1", "round1_LifeAct_1"):
+            os.makedirs(os.path.join(run, name), exist_ok=True)
+        ((_, tags, _),) = ax.analysis_groups_from_run(
+            run, dataset_name="cell 1"
+        )
+        datasets = {t.rsplit("_", 1)[0] for t in tags}
+        channels = [t.rsplit("_", 1)[1] for t in tags]
+        self.assertEqual(datasets, {"cell 1"})  # one dataset
+        self.assertEqual(len(set(channels)), 2)  # two distinct channels
+        self.assertTrue(all("_" not in ch for ch in channels))
 
 
 class ServiceExportTest(unittest.TestCase):

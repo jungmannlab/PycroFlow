@@ -7,7 +7,10 @@ import yaml
 
 import PycroFlow
 from PycroFlow.protocols.builder import ProtocolBuilder
-from PycroFlow.protocols.volume_simulation import simulate_volumes
+from PycroFlow.protocols.volume_simulation import (
+    round_boundaries,
+    simulate_volumes,
+)
 
 _EXCHANGE_4PLEX = os.path.join(
     os.path.dirname(PycroFlow.__file__), "examples", "exchange_4plex.yaml"
@@ -133,6 +136,34 @@ class TestSimulateVolumes(unittest.TestCase):
         ]
         t = simulate_volumes(_fluid(entries), sample_initial=120.0)
         self.assertEqual(t.sample, [120.0, 120.0, 120.0, 120.0])
+
+
+class TestRoundBoundaries(unittest.TestCase):
+
+    def test_empty_protocol_has_no_rounds(self):
+        self.assertEqual(round_boundaries({}), [])
+
+    def test_exchange_rounds_from_signal_tokens(self):
+        entries = [
+            {"$type": "inject", "reservoir_id": 0, "volume": 100},
+            {"$type": "signal", "value": "done flushing img-0"},
+            {"$type": "wait for signal", "value": "done imaging img-0"},
+            {"$type": "signal", "value": "done flushing img-dark-0"},
+            {"$type": "inject", "reservoir_id": 1, "volume": 100},
+            {"$type": "signal", "value": "done flushing img-1"},
+        ]
+        bounds = round_boundaries(_fluid(entries))
+        # img-0 first seen at index 1, img-1 at index 5; dark-frame ignored.
+        self.assertEqual(bounds, [(1, "R1"), (5, "R2")])
+
+    def test_four_plex_example_has_four_rounds(self):
+        with open(_EXCHANGE_4PLEX) as f:
+            proto = ProtocolBuilder().build_protocol(yaml.safe_load(f))
+        bounds = round_boundaries(proto)
+        self.assertEqual([lbl for _, lbl in bounds], ["R1", "R2", "R3", "R4"])
+        # Indices are strictly increasing.
+        idxs = [i for i, _ in bounds]
+        self.assertEqual(idxs, sorted(idxs))
 
 
 class TestOverflowGate(unittest.TestCase):
