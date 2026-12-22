@@ -410,16 +410,40 @@ class TestSystemService(unittest.TestCase):
         fluid.pump_a = MagicMock()
         svc = SystemService(fluid_system=fluid)
         svc.set_pump_valve("pump_a", 5)
-        fluid.pump_a.set_valve.assert_called_once_with(5)
+        fluid.pump_a.set_valve.assert_called_once_with(5, direction="shortest")
         fluid.pump_a.pickup.assert_not_called()
         fluid.pump_a.dispense.assert_not_called()
+
+    def test_set_pump_valve_forwards_direction(self):
+        fluid = MagicMock()
+        fluid.pump_a = MagicMock()
+        svc = SystemService(fluid_system=fluid)
+        svc.set_pump_valve("pump_a", 7, direction="cw")
+        fluid.pump_a.set_valve.assert_called_once_with(7, direction="cw")
+
+    def test_set_pump_valve_rejects_bad_direction(self):
+        fluid = MagicMock()
+        fluid.pump_a = MagicMock()
+        svc = SystemService(fluid_system=fluid)
+        with self.assertRaises(ValueError):
+            svc.set_pump_valve("pump_a", 7, direction="sideways")
+        fluid.pump_a.set_valve.assert_not_called()
+
+    def test_pump_valve_position_queries_the_pump(self):
+        fluid = MagicMock()
+        fluid.pump_a = MagicMock()
+        fluid.pump_a.get_valve_position.return_value = "7"
+        svc = SystemService(fluid_system=fluid)
+        self.assertEqual(svc.pump_valve_position("pump_a"), "7")
 
     def test_set_pump_valve_accepts_in_out(self):
         fluid = MagicMock()
         fluid.pump_out = MagicMock()
         svc = SystemService(fluid_system=fluid)
         svc.set_pump_valve("pump_out", "out")
-        fluid.pump_out.set_valve.assert_called_once_with("out")
+        fluid.pump_out.set_valve.assert_called_once_with(
+            "out", direction="shortest"
+        )
 
     def test_set_pump_valve_rejects_bad_position(self):
         fluid = MagicMock()

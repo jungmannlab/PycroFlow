@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **"Move pump valve" can force a rotation direction, and the Doctor tab reads
+  back the live valve position.** For diagnosing a distribution-valve port that
+  won't move: the manual *Move pump valve* control gains a **direction** choice
+  (shortest / clockwise / counter-clockwise) so a port the shortest arc can't
+  reach — e.g. one across a position the valve won't rotate through — can be
+  tried the long way round (`Pump.set_valve(direction=...)`,
+  `SystemService.set_pump_valve(direction=...)`). And a new "Fluid · <pump>
+  valve position" Doctor check reports the firmware's *actual* reported position
+  (`Pump.get_valve_position()`, `?24000`), so a command the valve ignored
+  (reported position ≠ the one sent) is visible.
+
 - **Doctor tab reads back each pump's firmware valve type.** A new "Fluid ·
   <pump> valve type" check queries the PSD's reported valve type and compares it
   to the configured `valve_type` — flagging a **mismatch** (WARN) when the

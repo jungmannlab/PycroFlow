@@ -318,6 +318,7 @@ class DiagnosticsService:
                     self._ping_device("Fluid · {}".format(attr), pump)
                 )
                 results.append(self._valve_type_row(attr))
+                results.append(self._valve_position_row(attr))
         if mux is not None:
             results.append(self._ping_device("Fluid · ibidi multiplexer", mux))
         for addr, valve in (getattr(fs, "valve_a", {}) or {}).items():
@@ -382,6 +383,25 @@ class DiagnosticsService:
 
         return self._run(
             "Fluid · {} valve type".format(attr), "Subsystems", fn
+        )
+
+    def _valve_position_row(self, attr: str) -> CheckResult:
+        """Report a pump's firmware-reported current valve position.
+
+        The *hardware's* reported position — distinct from the last commanded
+        one. After a manual "Move pump valve" to a port that didn't move, this
+        shows where the valve actually is, so an ignored command (reported
+        position != the one sent) is visible.
+        """
+
+        def fn() -> Tuple[CheckStatus, str]:
+            pos = self._sys.pump_valve_position(attr)
+            if pos is None:
+                return CheckStatus.SKIP, "no position query"
+            return CheckStatus.OK, "at position {}".format(str(pos).strip())
+
+        return self._run(
+            "Fluid · {} valve position".format(attr), "Subsystems", fn
         )
 
     def _check_mm_core(self) -> Tuple[CheckStatus, str]:

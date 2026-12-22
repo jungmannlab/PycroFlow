@@ -48,6 +48,7 @@ class _FakeSys:
         monet_setup=None,
         valve_types=None,
         configured_valve_types=None,
+        valve_positions=None,
     ):
         self.fluid_system = fluid
         self.imaging_system = imaging
@@ -58,12 +59,16 @@ class _FakeSys:
         self._monet_setup = monet_setup
         self._valve_types = valve_types or {}
         self._configured_valve_types = configured_valve_types or {}
+        self._valve_positions = valve_positions or {}
 
     def pump_valve_type(self, pump_name):
         return self._valve_types.get(pump_name)
 
     def configured_valve_type(self, pump_name):
         return self._configured_valve_types.get(pump_name)
+
+    def pump_valve_position(self, pump_name):
+        return self._valve_positions.get(pump_name)
 
     def connection_states(self):
         return {
@@ -235,6 +240,24 @@ class DiagnosticsTest(unittest.TestCase):
         ]
         self.assertEqual(row.status, CheckStatus.OK)
         self.assertNotIn("MISMATCH", row.detail)
+
+    def test_valve_position_row_reports_firmware_position(self):
+        sys = _FakeSys(
+            fluid=_FakeFluid(),
+            valve_positions={"pump_a": "7", "pump_out": "1"},
+        )
+        rows = _by_name(DiagnosticsService(sys).run_all())
+        row = rows["Fluid · pump_a valve position"]
+        self.assertEqual(row.status, CheckStatus.OK)
+        self.assertIn("7", row.detail)
+
+    def test_valve_position_row_skips_when_unavailable(self):
+        rows = _by_name(
+            DiagnosticsService(_FakeSys(fluid=_FakeFluid())).run_all()
+        )
+        self.assertEqual(
+            rows["Fluid · pump_a valve position"].status, CheckStatus.SKIP
+        )
 
     def test_valve_type_row_skips_when_unavailable(self):
         rows = _by_name(
