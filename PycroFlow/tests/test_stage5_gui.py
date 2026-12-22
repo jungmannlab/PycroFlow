@@ -82,6 +82,33 @@ class TestSplash(unittest.TestCase):
         self.assertIsInstance(splash, QSplashScreen)
         self.assertFalse(splash.pixmap().isNull())
 
+    def test_volume_plot_renders_with_rounds_and_maps_hover(self):
+        from PyQt6.QtGui import QPainter, QPixmap
+
+        from PycroFlow.gui.widgets.volume_plot import VolumePlot
+
+        plot = VolumePlot(title="Sample")
+        plot.resize(480, 300)
+        series = [
+            {"name": "sample", "color": "#f9e2af", "values": list(range(21))}
+        ]
+        plot.set_series(
+            series,
+            threshold=15,
+            threshold_label="cap",
+            round_boundaries=[(0, "R1"), (10, "R2")],
+        )
+        self.assertEqual(plot._rounds, [(0, "R1"), (10, "R2")])
+        pm = QPixmap(480, 300)
+        painter = QPainter(pm)
+        plot.render(painter)
+        painter.end()
+        # After a paint, mouse-x maps to a step index within range.
+        self.assertIsNotNone(plot._geom)
+        left, plot_w, _t, _ph, _n = plot._geom
+        self.assertEqual(plot._index_at(left), 0)
+        self.assertEqual(plot._index_at(left + plot_w), 20)
+
 
 @unittest.skipUnless(_HAVE_PYQT6, "PyQt6 not installed")
 class TestQtBridge(unittest.TestCase):
