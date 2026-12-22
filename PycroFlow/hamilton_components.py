@@ -39,6 +39,18 @@ def map_valve_type(valve):
     return vmap[valve]
 
 
+#: Human-readable name for each PSD valve-type code (the value ``map_valve_type``
+#: returns / the firmware reports via the valve-type query), with its port count.
+VALVE_TYPE_NAMES = {
+    "1": "Y / single (in/out only)",
+    "2": "T-port",
+    "3": "3-port distribution",
+    "4": "4-port distribution / wash",
+    "5": "6-port distribution",
+    "6": "8-port distribution",
+}
+
+
 class Reservoir:
     """Representation of a fluid reservoir"""
 
@@ -960,6 +972,27 @@ class Pump:
         return ham.communication.sendCommand(
             self.psd.asciiAddress, "Q", waitForPump=False
         )
+
+    def get_valve_type(self):
+        """Query the PSD's firmware-configured valve type code.
+
+        Returns the raw code digit (``'1'``–``'6'``; see
+        :data:`VALVE_TYPE_NAMES`) the pump reports — what the valve *actually*
+        thinks it is, which is set by the valve-type DIP switch and/or the
+        ``setValveType`` command at init. A mismatch with the configured
+        ``valve_type`` explains ports beyond the firmware's count not moving.
+
+        Returns
+        -------
+        str
+            The reported valve-type code.
+        """
+        response = ham.communication.sendCommand(
+            self.psd.asciiAddress,
+            self.psd.command.valveTypeQuery(),
+            waitForPump=True,
+        )
+        return self.decode_response(response)
 
     def get_current_volume(self):
         """Poll the syringe volume position."""

@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Doctor tab reads back each pump's firmware valve type.** A new "Fluid ·
+  <pump> valve type" check queries the PSD's reported valve type and compares it
+  to the configured `valve_type` — flagging a **mismatch** (WARN) when the
+  firmware is stuck at a smaller valve than configured (the signature of a
+  distribution valve whose higher ports silently don't move; set the valve-type
+  DIP switch + power-cycle). Backed by `Pump.get_valve_type()` and
+  `SystemService.pump_valve_type()` / `configured_valve_type()`.
+
+### Changed
+
+- **Pump move is now pump-aware.** The pickup/dispense direction only offers
+  ports 1–8 for a **distribution-valve** pump; a Y-valve pump (e.g. `pump_out`)
+  gets just `in`/`out`. Reservoir auto-resolution and routing apply only to
+  `pump_a` (the pump that carries reservoirs), so a `pump_out` move no longer
+  assumes pump_a's configuration.
+
 ### Fixed
 
 - **Distribution-valve pumps now move to every port, not just the first few.**

@@ -46,6 +46,8 @@ class _FakeSys:
         emulated=True,
         lasers=None,
         monet_setup=None,
+        valve_types=None,
+        configured_valve_types=None,
     ):
         self.fluid_system = fluid
         self.imaging_system = imaging
@@ -54,6 +56,14 @@ class _FakeSys:
         self._emulated = emulated
         self._lasers = lasers or []
         self._monet_setup = monet_setup
+        self._valve_types = valve_types or {}
+        self._configured_valve_types = configured_valve_types or {}
+
+    def pump_valve_type(self, pump_name):
+        return self._valve_types.get(pump_name)
+
+    def configured_valve_type(self, pump_name):
+        return self._configured_valve_types.get(pump_name)
 
     def connection_states(self):
         return {
@@ -184,6 +194,40 @@ class DiagnosticsTest(unittest.TestCase):
         fluid.pump_a = _Dev(RuntimeError("boom"))
         rows = _by_name(DiagnosticsService(_FakeSys(fluid=fluid)).run_all())
         self.assertEqual(rows["Fluid · pump_a"].status, CheckStatus.FAIL)
+
+    def test_valve_type_row_ok_when_matching(self):
+        sys = _FakeSys(
+            fluid=_FakeFluid(),
+            valve_types={"pump_a": "6", "pump_out": "1"},
+            configured_valve_types={"pump_a": "6", "pump_out": "1"},
+        )
+        rows = _by_name(DiagnosticsService(sys).run_all())
+        self.assertEqual(
+            rows["Fluid · pump_a valve type"].status, CheckStatus.OK
+        )
+        self.assertIn("8-port", rows["Fluid · pump_a valve type"].detail)
+
+    def test_valve_type_row_warns_on_mismatch(self):
+        # Firmware stuck at a smaller valve than configured -> WARN (the
+        # ports-won't-move signature).
+        sys = _FakeSys(
+            fluid=_FakeFluid(),
+            valve_types={"pump_a": "5"},  # firmware: 6-port
+            configured_valve_types={"pump_a": "6"},  # config: 8-port
+        )
+        row = _by_name(DiagnosticsService(sys).run_all())[
+            "Fluid · pump_a valve type"
+        ]
+        self.assertEqual(row.status, CheckStatus.WARN)
+        self.assertIn("MISMATCH", row.detail)
+
+    def test_valve_type_row_skips_when_unavailable(self):
+        rows = _by_name(
+            DiagnosticsService(_FakeSys(fluid=_FakeFluid())).run_all()
+        )
+        self.assertEqual(
+            rows["Fluid · pump_a valve type"].status, CheckStatus.SKIP
+        )
 
     def test_pings_skipped_during_a_run(self):
         svc = DiagnosticsService(

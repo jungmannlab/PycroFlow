@@ -48,6 +48,8 @@ _RE_DISPENSE = re.compile(r"D(\d+)")
 _RE_ABS_MOVE = re.compile(r"A(\d+)")
 # Move-valve-in-shortest-direction: h2600<pos>; clockwise h2400, ccw h2500.
 _RE_VALVE_SHORTEST = re.compile(r"h2[456]00(\d)")
+# Set-valve-type: h2100<type> (0-6).
+_RE_SET_VALVE_TYPE = re.compile(r"h2100(\d)")
 
 
 class EmulatedHamiltonDevice:
@@ -67,6 +69,10 @@ class EmulatedHamiltonDevice:
         # [3] of the reply as the resolution mode and derives the step scale
         # (high-resolution PSD4 -> 24000 steps full stroke).
         self.resolution_mode = 1
+        # Firmware valve-type code reported for the valve-type query (?21000).
+        # Defaults to '1' (Y / single); a setValveType (h2100<n>) updates it, so
+        # an 8-5 pump that configures itself at init reports type '6'.
+        self.valve_type = "1"
         self.initialized = False
         self.last_command = None
         # Every (message, response) pair this device handled, for assertions.
@@ -84,6 +90,8 @@ class EmulatedHamiltonDevice:
             # Host reads reply[3] as the resolution digit, so the payload must
             # start with the mode digit.
             data = STATUS_READY + str(self.resolution_mode)
+        elif message.startswith("?21000"):  # valve-type query
+            data = STATUS_READY + str(self.valve_type)
         elif message.startswith("?"):  # other queries: benign ready + 0
             data = STATUS_READY + "0"
         elif message.startswith("Q"):  # pump/valve status query (incl. 'QR')
@@ -104,6 +112,10 @@ class EmulatedHamiltonDevice:
         m = _RE_VALVE_SHORTEST.search(message)
         if m:
             self.valve_pos = int(m.group(1))
+
+        m = _RE_SET_VALVE_TYPE.search(message)
+        if m:
+            self.valve_type = m.group(1)
 
         for m in _RE_PICKUP.finditer(message):
             self.syringe_steps += int(m.group(1))

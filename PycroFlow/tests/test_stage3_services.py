@@ -460,6 +460,39 @@ class TestSystemService(unittest.TestCase):
     def test_pump_a_move_dir_none_without_setup(self):
         self.assertIsNone(SystemService().pump_a_move_dir(1))
 
+    def test_configured_valve_type_and_distribution(self):
+        svc = SystemService()
+        svc._setup = {
+            "fluid": {
+                "pumps": {
+                    "pump_a": {"valve_type": "8-5"},
+                    "pump_out": {"valve_type": "Y"},
+                }
+            }
+        }
+        self.assertEqual(svc.configured_valve_type("pump_a"), "6")
+        self.assertEqual(svc.configured_valve_type("pump_out"), "1")
+        self.assertTrue(svc.pump_is_distribution_valve("pump_a"))
+        self.assertFalse(svc.pump_is_distribution_valve("pump_out"))
+        # No setup / unknown pump -> None / False.
+        self.assertIsNone(SystemService().configured_valve_type("pump_a"))
+        self.assertFalse(SystemService().pump_is_distribution_valve("pump_a"))
+
+    def test_pump_valve_type_queries_the_pump(self):
+        fluid = MagicMock()
+        fluid.pump_a = MagicMock()
+        fluid.pump_a.get_valve_type.return_value = "6"
+        svc = SystemService(fluid_system=fluid)
+        self.assertEqual(svc.pump_valve_type("pump_a"), "6")
+        fluid.pump_a.get_valve_type.assert_called_once_with()
+
+    def test_pump_valve_type_unknown_pump_raises(self):
+        fluid = MagicMock(spec=["pump_a"])
+        fluid.pump_a = MagicMock()
+        svc = SystemService(fluid_system=fluid)
+        with self.assertRaises(KeyError):
+            svc.pump_valve_type("pump_z")
+
     def test_connection_states(self):
         svc = SystemService()
         self.assertEqual(

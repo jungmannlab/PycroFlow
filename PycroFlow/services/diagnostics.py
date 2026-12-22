@@ -317,6 +317,7 @@ class DiagnosticsService:
                 results.append(
                     self._ping_device("Fluid · {}".format(attr), pump)
                 )
+                results.append(self._valve_type_row(attr))
         if mux is not None:
             results.append(self._ping_device("Fluid · ibidi multiplexer", mux))
         for addr, valve in (getattr(fs, "valve_a", {}) or {}).items():
@@ -340,6 +341,38 @@ class DiagnosticsService:
             return CheckStatus.FAIL, "no response"
 
         return self._run(label, "Subsystems", fn)
+
+    def _valve_type_row(self, attr: str) -> CheckResult:
+        """Report a pump's firmware-reported valve type vs the configured one.
+
+        A mismatch is the signature of a distribution valve stuck at a smaller
+        port count (ports beyond that count silently don't move) — e.g. an 8-5
+        pump the firmware still thinks is a 3- or 6-port valve.
+        """
+        from PycroFlow.hamilton_components import VALVE_TYPE_NAMES
+
+        def fn() -> Tuple[CheckStatus, str]:
+            reported = self._sys.pump_valve_type(attr)
+            if reported is None:
+                return CheckStatus.SKIP, "no valve-type query"
+            reported = str(reported).strip()
+            rep_name = VALVE_TYPE_NAMES.get(reported, "unknown")
+            detail = "firmware: type {} ({})".format(reported, rep_name)
+            configured = self._sys.configured_valve_type(attr)
+            if configured is None:
+                return CheckStatus.OK, detail
+            cfg_name = VALVE_TYPE_NAMES.get(configured, "?")
+            detail += "; config: type {} ({})".format(configured, cfg_name)
+            if configured != reported:
+                return CheckStatus.WARN, (
+                    detail + " — MISMATCH: ports beyond the firmware's count "
+                    "won't move; set the valve-type DIP switch and power-cycle"
+                )
+            return CheckStatus.OK, detail
+
+        return self._run(
+            "Fluid · {} valve type".format(attr), "Subsystems", fn
+        )
 
     def _check_mm_core(self) -> Tuple[CheckStatus, str]:
         img = self._sys.imaging_system
