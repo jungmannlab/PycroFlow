@@ -97,7 +97,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an `unpositioned/` group rather than silently dropped. A single
   multi-position `src_loc.yaml` is deliberately not written — picasso-workflow's
   folder loader reads it with `yaml.safe_load`, which rejects a multi-document
-  file.
+  file. Channel tags are now emitted in picasso-workflow's `"<dataset>_<channel>"`
+  form with the channel part free of underscores: picasso-workflow groups a flat
+  tag list into datasets by splitting each tag on its **last** underscore, so
+  the previous round folder names (``cell 1_round0_R1-Mito_1``) were read as a
+  *separate one-channel dataset per round* instead of one `cell 1` with the
+  rounds as channels.
 - **Live-render no longer OOMs on a bad localization extent.** The per-FOV
   super-resolution render clamped oversampling but floored it at 1, so when the
   localization field itself exceeded the pixel cap (a wrong `info` Width/Height
