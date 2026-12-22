@@ -1833,8 +1833,11 @@ class SystemService:
     def pump_valve_type(self, pump_name):
         """Query a pump's firmware-reported valve-type code (serial round-trip).
 
-        Returns the code the pump *actually* reports (``'1'``–``'6'``), or None
-        when the pump can't be queried. Raises ``KeyError`` for an unknown pump.
+        Returns the code the pump *actually* reports (``'1'``–``'6'``) right
+        now, or None when it can't be queried. Note this reflects any software
+        ``setValveType`` sent at connect — see :meth:`pump_poweron_valve_type`
+        for the hardware/DIP value read before that override. Raises
+        ``KeyError`` for an unknown pump.
         """
         self._require("fluid_system")
         pump = getattr(self.fluid_system, pump_name, None)
@@ -1846,6 +1849,22 @@ class SystemService:
         if not callable(getter):
             return None
         return getter()
+
+    def pump_poweron_valve_type(self, pump_name):
+        """Valve-type code the pump reported at connect, before any override.
+
+        This is the firmware's power-on / DIP-switch (or auto-detected)
+        configuration — the real hardware state, captured before PycroFlow's
+        optional ``setValveType``. Returns None when unavailable. Raises
+        ``KeyError`` for an unknown pump.
+        """
+        self._require("fluid_system")
+        pump = getattr(self.fluid_system, pump_name, None)
+        if pump is None:
+            raise KeyError(
+                "no such pump on fluid_system: {!r}".format(pump_name)
+            )
+        return getattr(pump, "poweron_valve_type", None)
 
     def full_fluid_move(
         self,

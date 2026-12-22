@@ -429,6 +429,12 @@ class TestSystemService(unittest.TestCase):
             svc.set_pump_valve("pump_a", 7, direction="sideways")
         fluid.pump_a.set_valve.assert_not_called()
 
+    def test_pump_poweron_valve_type_reads_stored_attr(self):
+        fluid = MagicMock()
+        fluid.pump_a = MagicMock(poweron_valve_type="5")
+        svc = SystemService(fluid_system=fluid)
+        self.assertEqual(svc.pump_poweron_valve_type("pump_a"), "5")
+
     def test_pump_valve_position_queries_the_pump(self):
         fluid = MagicMock()
         fluid.pump_a = MagicMock()

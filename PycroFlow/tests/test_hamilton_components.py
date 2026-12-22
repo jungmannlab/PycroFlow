@@ -191,6 +191,43 @@ class HamiltonDeviceTest(unittest.TestCase):
         pump = self._pump()
         self.assertEqual(pump.get_valve_type(), "1")
 
+    def test_set_valve_type_false_skips_configuration(self):
+        # Opting out leaves the valve-type command unsent, so the DIP / hardware
+        # config governs (the escape hatch for a pump the software override
+        # breaks). The power-on type is still captured.
+        before = len(self.fake.command_log)
+        pump = Pump(
+            "2",
+            "500u",
+            instrument_type="4",
+            valve_type="8-5",
+            output_pos=8,
+            input_pos=1,
+            set_valve_type=False,
+            pause_flag=self.flag,
+            abort_flag=self.flag,
+        )
+        sent = [msg for _, msg in self.fake.command_log[before:]]
+        self.assertFalse(any("h2100" in m for m in sent), sent)
+        # Power-on type was read before the (skipped) override.
+        self.assertEqual(pump.poweron_valve_type, "1")
+
+    def test_poweron_valve_type_captured_before_override(self):
+        # With the override on, the power-on read (emulator default '1') is
+        # captured before setValveType writes '6'.
+        pump = Pump(
+            "2",
+            "500u",
+            instrument_type="4",
+            valve_type="8-5",
+            output_pos=8,
+            input_pos=1,
+            pause_flag=self.flag,
+            abort_flag=self.flag,
+        )
+        self.assertEqual(pump.poweron_valve_type, "1")
+        self.assertEqual(pump.get_valve_type(), "6")  # current, overridden
+
     def test_y_valve_does_not_set_valve_type(self):
         # A plain Y valve keeps the untouched init path (no h2100 set-valve-type)
         # so existing Y-valve rigs are unchanged.

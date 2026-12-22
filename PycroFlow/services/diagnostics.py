@@ -344,28 +344,42 @@ class DiagnosticsService:
         return self._run(label, "Subsystems", fn)
 
     def _valve_type_row(self, attr: str) -> CheckResult:
-        """Report a pump's firmware-reported valve type vs the configured one.
+        """Report a pump's firmware valve type (hardware/DIP) vs the config.
 
-        For a **distribution** valve a mismatch is the signature of a head stuck
-        at a smaller port count (ports beyond that count silently don't move) —
-        e.g. an 8-5 pump the firmware still thinks is a 3- or 6-port valve. A
-        **Y / single** valve drives in/out regardless of its firmware code, so a
-        mismatch there is reported OK, not WARN.
+        Uses the **power-on** type read before PycroFlow's optional
+        ``setValveType`` — the real hardware/DIP state — so the row is not
+        just an echo of the software override. The current (post-override) type
+        is appended when it differs. For a **distribution** valve a mismatch is
+        the signature of a head stuck at a smaller port count (ports beyond it
+        don't move). A **Y / single** valve drives in/out regardless of its
+        code, so a mismatch there is OK, not WARN.
         """
         from PycroFlow.hamilton_components import VALVE_TYPE_NAMES
 
+        def name(code):
+            return VALVE_TYPE_NAMES.get(str(code).strip(), "unknown")
+
         def fn() -> Tuple[CheckStatus, str]:
-            reported = self._sys.pump_valve_type(attr)
+            poweron = self._sys.pump_poweron_valve_type(attr)
+            current = self._sys.pump_valve_type(attr)
+            # Prefer the power-on (hardware/DIP) value; fall back to current.
+            reported = poweron if poweron is not None else current
             if reported is None:
                 return CheckStatus.SKIP, "no valve-type query"
             reported = str(reported).strip()
-            rep_name = VALVE_TYPE_NAMES.get(reported, "unknown")
-            detail = "firmware: type {} ({})".format(reported, rep_name)
+            detail = "hardware (power-on): type {} ({})".format(
+                reported, name(reported)
+            )
+            if current is not None and str(current).strip() != reported:
+                detail += "; now (after setValveType): type {} ({})".format(
+                    str(current).strip(), name(current)
+                )
             configured = self._sys.configured_valve_type(attr)
             if configured is None:
                 return CheckStatus.OK, detail
-            cfg_name = VALVE_TYPE_NAMES.get(configured, "?")
-            detail += "; config: type {} ({})".format(configured, cfg_name)
+            detail += "; config: type {} ({})".format(
+                configured, name(configured)
+            )
             # A Y / single valve drives in/out with the I/O position commands
             # regardless of the firmware's valve-type code, so a mismatch there
             # is harmless — only a distribution valve's port count matters.
@@ -376,8 +390,9 @@ class DiagnosticsService:
                 )
             if configured != reported:
                 return CheckStatus.WARN, (
-                    detail + " — MISMATCH: ports beyond the firmware's count "
-                    "won't move; set the valve-type DIP switch and power-cycle"
+                    detail + " — MISMATCH: the hardware valve type differs "
+                    "from the config; check the valve-type DIP switch and "
+                    "power-cycle"
                 )
             return CheckStatus.OK, detail
 

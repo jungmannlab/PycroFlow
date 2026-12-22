@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Doctor valve-type check now reads the true power-on / DIP valve type, and
+  `setValveType`-at-connect is opt-out.** The pump's firmware valve type is now
+  read at connect **before** PycroFlow's optional `setValveType`
+  (`Pump.poweron_valve_type`, `SystemService.pump_poweron_valve_type`), so the
+  Doctor row shows the real hardware/DIP configuration rather than an echo of
+  the software override — and a wrong DIP (hardware type ≠ config) warns
+  truthfully. A setup can set `fluid.pumps.<pump>.set_valve_type: false` to
+  **skip** the software `setValveType` entirely and let the DIP / hardware
+  govern — for a pump whose correct 8-port config the override was breaking down
+  to a smaller port count.
+
 - **"Move pump valve" can force a rotation direction, and the Doctor tab reads
   back the live valve position.** For diagnosing a distribution-valve port that
   won't move: the manual *Move pump valve* control gains a **direction** choice

@@ -458,6 +458,7 @@ class Pump:
         speed_factor=1,
         pause_flag=None,
         abort_flag=None,
+        set_valve_type=True,
     ):
         """Initialize a PSD syringe pump.
 
@@ -504,6 +505,12 @@ class Pump:
             The OEM / high force PSD4 version internally counts in half steps
             (command P6000 for full stroke pickup), while the CE version
             counts in full steps (command D3000 for full stroke dispense).
+        set_valve_type : bool, default: True
+            Whether to send ``setValveType`` at init for a distribution valve.
+            Turn off (``False``) on a pump whose valve type is already set by
+            its DIP switch / auto-detected, where the software command is
+            redundant and may override a correct config. The firmware's
+            power-on valve type is read either way (``poweron_valve_type``).
         """
         assert instrument_type in [member.value for member in PSDTypes]
         assert syringe in [member.value for member in SyrTypes]
@@ -537,19 +544,35 @@ class Pump:
         else:
             init_cmd = "Z"
 
-        # Configure the valve's port count from the declared ``valve_type`` so a
-        # distribution valve accepts all of its ports. Without this the PSD keeps
-        # its power-on / DIP-switch default (commonly a 3-port valve), so a
-        # ``set_valve`` to any port beyond that silently does nothing — the
-        # symptom being an 8-port head that only moves to ports 1-3. Plain Y /
-        # single valves (mapped type ``'1'``) are left untouched, so their init
-        # path — and every existing Y-valve rig — is unchanged. An unknown
-        # valve_type is treated as a plain valve rather than breaking init.
+        # Read the valve type the firmware *actually* has — its power-on /
+        # DIP-switch (or physical) configuration — BEFORE any software override,
+        # so diagnostics can show the real hardware state rather than whatever
+        # ``setValveType`` later writes. Best-effort: None if the query fails.
+        ham.communication.sendCommand(
+            self.psd.asciiAddress,
+            self.psd.command.enableHFactorCommandsAndQueries()
+            + self.psd.command.executeCommandBuffer(),
+            waitForPump=True,
+        )
+        try:
+            self.poweron_valve_type = self.get_valve_type()
+        except Exception:
+            self.poweron_valve_type = None
+
+        # Optionally configure the valve's port count from the declared
+        # ``valve_type``. This is only needed when the firmware's power-on
+        # default is wrong; on a pump whose valve type is already set correctly
+        # by its DIP switch (or auto-detected), sending it is redundant and —
+        # on some PSD models — appears to *override* a correct 8-port config
+        # down to a smaller port count. So a setup can turn it off with
+        # ``set_valve_type: false`` on the pump to let the DIP/hardware govern.
+        # Plain Y / single valves (mapped type ``'1'``) are always left
+        # untouched. An unknown valve_type is treated as a plain valve.
         try:
             valve_type_code = map_valve_type(valve_type)
         except KeyError:
             valve_type_code = "1"
-        if valve_type_code != "1":
+        if set_valve_type and valve_type_code != "1":
             ham.communication.sendCommand(
                 self.psd.asciiAddress,
                 self.psd.command.enableHFactorCommandsAndQueries()

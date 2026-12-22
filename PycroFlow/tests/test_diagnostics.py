@@ -49,6 +49,7 @@ class _FakeSys:
         valve_types=None,
         configured_valve_types=None,
         valve_positions=None,
+        poweron_valve_types=None,
     ):
         self.fluid_system = fluid
         self.imaging_system = imaging
@@ -60,9 +61,13 @@ class _FakeSys:
         self._valve_types = valve_types or {}
         self._configured_valve_types = configured_valve_types or {}
         self._valve_positions = valve_positions or {}
+        self._poweron_valve_types = poweron_valve_types or {}
 
     def pump_valve_type(self, pump_name):
         return self._valve_types.get(pump_name)
+
+    def pump_poweron_valve_type(self, pump_name):
+        return self._poweron_valve_types.get(pump_name)
 
     def configured_valve_type(self, pump_name):
         return self._configured_valve_types.get(pump_name)
@@ -240,6 +245,36 @@ class DiagnosticsTest(unittest.TestCase):
         ]
         self.assertEqual(row.status, CheckStatus.OK)
         self.assertNotIn("MISMATCH", row.detail)
+
+    def test_valve_type_row_uses_poweron_and_flags_dip_mismatch(self):
+        # The hardware (power-on) type is the truth: a 6-port DIP under an 8-5
+        # config warns, even though software setValveType later wrote type 6.
+        sys = _FakeSys(
+            fluid=_FakeFluid(),
+            poweron_valve_types={"pump_a": "5"},  # DIP: 6-port
+            valve_types={"pump_a": "6"},  # after setValveType: 8-port
+            configured_valve_types={"pump_a": "6"},  # config: 8-port
+        )
+        row = _by_name(DiagnosticsService(sys).run_all())[
+            "Fluid · pump_a valve type"
+        ]
+        self.assertEqual(row.status, CheckStatus.WARN)
+        self.assertIn("power-on", row.detail)
+        self.assertIn("6-port", row.detail)  # the hardware truth
+        self.assertIn("MISMATCH", row.detail)
+
+    def test_valve_type_row_poweron_match_is_ok(self):
+        # DIP already 8-port -> OK even though software also set it.
+        sys = _FakeSys(
+            fluid=_FakeFluid(),
+            poweron_valve_types={"pump_a": "6"},
+            valve_types={"pump_a": "6"},
+            configured_valve_types={"pump_a": "6"},
+        )
+        row = _by_name(DiagnosticsService(sys).run_all())[
+            "Fluid · pump_a valve type"
+        ]
+        self.assertEqual(row.status, CheckStatus.OK)
 
     def test_valve_position_row_reports_firmware_position(self):
         sys = _FakeSys(
