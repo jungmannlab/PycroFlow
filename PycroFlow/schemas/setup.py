@@ -28,7 +28,9 @@ from __future__ import annotations
 import copy
 from typing import List, Optional, Union
 
-from pydantic import BaseModel, ValidationError
+import math
+
+from pydantic import BaseModel, ValidationError, model_validator
 
 from PycroFlow.schemas.experiment_design import _CFG, _field, _unit
 
@@ -105,9 +107,44 @@ class TubingSegment(BaseModel):
         "'pump_a', 'sample' or 'flush_waste'.",
     )
     to: str = _field(tooltip="Downstream point (same naming as 'from').")
-    volume: float = _unit(
-        unit="µl", tooltip="Dead volume of tubing between the two points."
+    volume: Optional[float] = _unit(
+        None,
+        unit="µl",
+        tooltip="Dead volume of tubing between the two points. Leave empty to "
+        "compute it from the inner diameter + length below.",
     )
+    inner_diameter: Optional[float] = _unit(
+        None,
+        unit="mm",
+        tooltip="Tubing inner diameter. With a length (and no explicit "
+        "volume), the dead volume is computed as π·(id/2)²·length.",
+    )
+    length: Optional[float] = _unit(
+        None,
+        unit="mm",
+        tooltip="Tubing length. With an inner diameter (and no explicit "
+        "volume), the dead volume is computed from the bore.",
+    )
+
+    @model_validator(mode="after")
+    def _fill_volume_from_geometry(self):
+        """Compute ``volume`` from inner diameter + length when not given.
+
+        An explicit ``volume`` always wins; otherwise, if both inner diameter
+        and length are set, the bore volume ``π·(id/2)²·length`` (mm → µl, since
+        1 mm³ = 1 µl) fills it in. Raises if none of the three determine a
+        volume, preserving the "every segment has a dead volume" invariant.
+        """
+        if self.volume is None and self.inner_diameter and self.length:
+            self.volume = (
+                math.pi * (self.inner_diameter / 2.0) ** 2 * self.length
+            )
+        if self.volume is None:
+            raise ValueError(
+                "tubing segment {!r}->{!r} needs a volume, or an inner "
+                "diameter + length to compute one".format(self.from_, self.to)
+            )
+        return self
 
 
 class FluidStructured(BaseModel):
