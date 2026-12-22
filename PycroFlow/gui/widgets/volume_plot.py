@@ -47,6 +47,7 @@ class VolumePlot(QWidget):
             "No protocol loaded — translate a design to preview."
         )
         self._hover = None  # step index under the cursor, or None
+        self._current = None  # running fluid step index (live cursor), or None
         self._geom = None  # (left, plot_w, top, plot_h, nspan) from last paint
         self.setMinimumHeight(140)
         self.setMinimumWidth(240)
@@ -88,7 +89,14 @@ class VolumePlot(QWidget):
         self._threshold = None
         self._rounds = []
         self._hover = None
+        self._current = None
         self.update()
+
+    def set_current_step(self, index):
+        """Mark the running fluid step (a live cursor), or clear with ``None``."""
+        if index != self._current:
+            self._current = index
+            self.update()
 
     def _n_steps(self):
         return max((len(s["values"]) - 1 for s in self._series), default=0)
@@ -257,6 +265,12 @@ class VolumePlot(QWidget):
             painter.setPen(QPen(QColor("#d4af5a"), 1))  # major tick + label
             painter.drawLine(int(x), int(baseline), int(x), int(baseline + 7))
             painter.drawText(int(x) - 7, int(baseline + 17), label)
+
+        # Live cursor: a solid bright line at the running fluid step.
+        if self._current is not None and 0 <= self._current <= n:
+            cx = _pt(self._current, 0).x()
+            painter.setPen(QPen(QColor("#f9e2af"), 2))
+            painter.drawLine(int(cx), int(top), int(cx), int(baseline))
 
         # Hover: dashed cursor + a dot on each series at the hovered step.
         if self._hover is not None and 0 <= self._hover <= n:

@@ -335,11 +335,34 @@ class _ListChoiceEditor(QGroupBox):
         self._lay = QVBoxLayout(self)
         self._items_lay = QVBoxLayout()
         self._lay.addLayout(self._items_lay)
+        btns = QHBoxLayout()
         add = QPushButton("Add")
         add.clicked.connect(lambda: self._add_item(None))
-        self._lay.addWidget(add)
+        btns.addWidget(add)
+        # One-click: populate one row per available choice (e.g. one imager
+        # round per named reservoir). Only meaningful when rows draw from a
+        # choice set.
+        if self._choices_key or self._static is not None:
+            fill = QPushButton("Autofill: one per reservoir")
+            fill.setToolTip(
+                "Replace the rows with one per currently available option "
+                "(e.g. one round for each named reservoir)."
+            )
+            fill.clicked.connect(self._autofill)
+            btns.addWidget(fill)
+        btns.addStretch()
+        self._lay.addLayout(btns)
         for v in value or []:
             self._add_item(v)
+
+    def _autofill(self):
+        """Replace the rows with one per current choice option."""
+        for row, _, _ in list(self._items):
+            row.setParent(None)
+        self._items = []
+        for opt in self._options():
+            if opt:
+                self._add_item(opt)
 
     def _options(self):
         if self._static is not None:
@@ -633,12 +656,36 @@ class _FixedKeyMappingEditor(QGroupBox):
                 pass
         self._name_widgets = {}  # id -> QLineEdit
         self._lay = QVBoxLayout(self)
-        self._grid = QGridLayout()
-        self._lay.addLayout(self._grid)
+        # Collapsible: the reservoir manifold can be dozens of rows, so let the
+        # operator fold it away. A small toggle hides the grid container.
+        self._toggle = QToolButton()
+        self._toggle.setCheckable(True)
+        self._toggle.setChecked(True)
+        self._toggle.setArrowType(Qt.ArrowType.DownArrow)
+        self._toggle.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self._toggle.setText("Hide")
+        self._toggle.setAutoRaise(True)
+        self._toggle.toggled.connect(self._on_toggle)
+        header = QHBoxLayout()
+        header.addStretch()
+        header.addWidget(self._toggle)
+        self._lay.addLayout(header)
+        self._content = QWidget()
+        self._grid = QGridLayout(self._content)
+        self._lay.addWidget(self._content)
         self._rebuild()
         if rows_from and hasattr(self._ctx, "subscribe"):
             # Rebuild rows when the setup (and thus its reservoir ids) changes.
             self._ctx.subscribe(rows_from, lambda _opts=None: self._rebuild())
+
+    def _on_toggle(self, expanded):
+        self._content.setVisible(expanded)
+        self._toggle.setArrowType(
+            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+        )
+        self._toggle.setText("Hide" if expanded else "Show")
 
     def _available_ids(self):
         ctx_ids = []

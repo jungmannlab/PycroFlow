@@ -65,6 +65,50 @@ class TestGuiImportSafety(unittest.TestCase):
 
 
 @unittest.skipUnless(_HAVE_PYQT6, "PyQt6 not installed")
+class TestDesignFormInteractions(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        from PyQt6.QtWidgets import QApplication
+
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_reservoir_table_is_collapsible(self):
+        from PycroFlow.gui.widgets.schema_form import (
+            FormContext,
+            _FixedKeyMappingEditor,
+        )
+
+        ctx = FormContext()
+        ctx.set_options("reservoir_ids", [1, 2, 3])
+        m = _FixedKeyMappingEditor(
+            int,
+            str,
+            {1: "R1"},
+            "reservoir names",
+            rows_from="reservoir_ids",
+            context=ctx,
+        )
+        self.assertTrue(m._content.isVisibleTo(m))
+        m._on_toggle(False)
+        self.assertFalse(m._content.isVisibleTo(m))
+
+    def test_imagers_autofill_one_per_reservoir(self):
+        from PycroFlow.gui.widgets.schema_form import (
+            FormContext,
+            _ListChoiceEditor,
+        )
+
+        ctx = FormContext()
+        ctx.set_options("reservoir_names", ["R1", "R2", "R3"])
+        lc = _ListChoiceEditor(
+            str, ["R1"], "rounds", choices_key="reservoir_names", context=ctx
+        )
+        lc._autofill()
+        self.assertEqual(lc.get_value(), ["R1", "R2", "R3"])
+
+
+@unittest.skipUnless(_HAVE_PYQT6, "PyQt6 not installed")
 class TestSplash(unittest.TestCase):
 
     @classmethod
@@ -72,6 +116,18 @@ class TestSplash(unittest.TestCase):
         from PyQt6.QtWidgets import QApplication
 
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_volume_plot_live_cursor(self):
+        from PycroFlow.gui.widgets.volume_plot import VolumePlot
+
+        plot = VolumePlot()
+        plot.set_series(
+            [{"name": "s", "color": "#f9e2af", "values": [0, 1, 2, 3, 4]}]
+        )
+        plot.set_current_step(2)
+        self.assertEqual(plot._current, 2)
+        plot.set_current_step(None)
+        self.assertIsNone(plot._current)
 
     def test_make_splash_builds_a_painted_pixmap(self):
         from PyQt6.QtWidgets import QSplashScreen
