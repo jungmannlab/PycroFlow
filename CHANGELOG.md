@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Fluid schematic draws pump_a's distribution valve as a "V1" hub.** When
+  pump_a carries its own N-port distribution valve, the schematic now renders it
+  as a labelled `V1` hub circle (matching the MVP rotary valves) with its
+  directly-wired reservoirs hanging below it, the multiplexer feed joining from
+  above, and its common leg running into the pump — instead of the previous bare
+  tap-box column, which read like loose reservoirs rather than a valve device.
+  The hub shows the live selected port. Y-valve pumps are unchanged.
+
 - **Distribution-valve pump support in the Fluid tab manual controls.** The
   single-stroke "Port" dropdown now offers numbered positions 1–8 in addition
   to `in` / `out`, and a new **Move pump valve** control switches a pump's

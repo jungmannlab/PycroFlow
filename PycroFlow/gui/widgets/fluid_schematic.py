@@ -32,12 +32,13 @@ commanded volume. Each reservoir box also carries a live volume gauge (a
 draining reagent tank on the left, a filling waste column on the right).
 
 When pump_a carries an N-port distribution valve (not a plain Y valve), it also
-multiplexes reservoirs on its own ports: those are drawn as a column of taps on
-pump_a's inlet (``pump_a_direct`` in the topology), the multiplexer feed joins
-their rail from above, and pump_a's valve also selects the sample and the
-waste (flush) legs. The live valve *port number* then lights whichever leg —
-a direct tap, the multiplexer feed, the sample leg or the waste leg — it
-currently selects.
+multiplexes reservoirs on its own ports. That valve is drawn as a labelled
+``V1`` hub (``pump_a_direct`` in the topology), matching the MVP rotary valves:
+its directly-wired reservoirs hang below it as taps, the multiplexer feed joins
+the hub from above, its common leg runs into pump_a's inlet, and the valve also
+selects the sample and the waste (flush) legs. The live valve *port number*
+then lights whichever leg — a direct tap, the multiplexer feed, the sample leg
+or the waste leg — it currently selects.
 """
 
 from __future__ import annotations
@@ -402,19 +403,21 @@ class FluidSchematic(QWidget):
 
         mux = self._topo.get("multiplexer")
         valves = self._topo.get("valves")
-        direct_taps = (self._topo.get("pump_a_direct") or {}).get("taps")
+        # pump_a's own distribution valve (V1): drawn as a hub in the flow
+        # region whenever pump_a carries one, with or without direct taps.
+        direct = self._topo.get("pump_a_direct") or {}
         w, h = rect.width(), rect.height()
         margin = 12
         # Left region: reservoir multiplexer (ibidi grid or MVP valves).
-        # Right region: pumps + sample. When pump_a also carries direct
-        # reservoir taps, the right region needs extra room for their column,
-        # so give it more of the width.
+        # Right region: pumps + sample. When pump_a also carries its own
+        # distribution valve, the right region needs extra room for the V1
+        # hub + its tap column, so give it more of the width.
         if mux or valves:
-            left_frac = 0.40 if direct_taps else 0.52
+            left_frac = 0.40 if direct else 0.52
         else:
-            # No multiplexer: the direct taps (if any) render in the flow
-            # region's own tap column, so the left region stays empty — give
-            # it no width rather than a blank band.
+            # No multiplexer: pump_a's own valve (if any) renders in the flow
+            # region's own column, so the left region stays empty — give it no
+            # width rather than a blank band.
             left_frac = 0.0
         left_w = int(w * left_frac)
         left_rect = QRectF(
@@ -431,7 +434,7 @@ class FluidSchematic(QWidget):
         elif valves:
             pump_port_center = self._draw_valves(painter, left_rect, valves)
             feed = "direct"
-        elif not direct_taps:
+        elif not direct:
             self._draw_centered(
                 painter, rect, "This setup has no reservoir multiplexer."
             )
@@ -856,14 +859,14 @@ class FluidSchematic(QWidget):
         po = st.get("pump_out")
 
         direct = (self._topo or {}).get("pump_a_direct") or {}
-        direct_taps = direct.get("taps") or {}
 
         x = area.left()
         w = area.width()
-        # Reserve a column on the left of the flow region for pump_a's direct
-        # reservoir taps, pushing the pump stations to its right.
+        # Reserve a column on the left of the flow region for pump_a's own
+        # distribution valve (the V1 hub + its direct reservoir taps), pushing
+        # the pump stations to its right.
         tap_col_w = 0.0
-        if direct_taps and w > 280:
+        if direct and w > 280:
             tap_col_w = min(108.0, max(74.0, w * 0.26))
         tap_rect = QRectF(x, area.top() + 12, tap_col_w, area.height() - 24)
         x += tap_col_w
@@ -920,7 +923,7 @@ class FluidSchematic(QWidget):
         # pump_a's valve alongside the direct reservoirs rather than crossing
         # the tap column.
         mux_join = pa_in
-        if direct_taps and tap_col_w > 0:
+        if tap_col_w > 0:
             mux_join = self._draw_pump_a_taps(
                 painter, tap_rect, pa_in, direct, a_valve
             )
@@ -931,7 +934,7 @@ class FluidSchematic(QWidget):
         # top for the ibidi grid whose pump port sits bottom-left, straight for
         # the MVP root hub which already faces the pump).
         if pump_port_center is not None:
-            if direct_taps and tap_col_w > 0:
+            if tap_col_w > 0:
                 self._draw_overtop_feed(
                     painter,
                     pump_port_center,
@@ -1057,66 +1060,88 @@ class FluidSchematic(QWidget):
         painter.drawPolyline(QPolygonF(pts))
 
     def _draw_pump_a_taps(self, painter, area, pa_in, direct, a_valve):
-        """Draw pump_a's directly-wired reservoir taps; return the mux-feed join.
+        """Draw pump_a's own distribution valve (V1) and its direct taps.
 
-        The taps are small reservoir boxes stacked in ``area`` (the reserved
-        left column of the flow region), each branching through a shared
-        vertical rail into pump_a's inlet ``pa_in``. A tap lights when pump_a's
-        distribution valve currently selects its port. The returned point is
-        where the multiplexer feed should join the rail, so it enters pump_a's
-        valve alongside the direct reservoirs instead of crossing the column.
+        pump_a's N-port valve is drawn as a labelled ``V1`` hub at the top of
+        the reserved ``area`` (the same hub style as the MVP rotary valves), so
+        it reads as a real valve device rather than a bare rail. Its directly-
+        wired reservoirs hang below it as boxes on radial tubes, and the valve's
+        common leg runs down the right rail into pump_a's inlet ``pa_in``. A leg
+        lights when pump_a's valve currently selects its port. The returned
+        point is where the multiplexer feed joins the hub (from above), so a
+        mux-routed reservoir enters V1 alongside the direct taps.
         """
+        address = direct.get("address")
         taps = direct.get("taps") or {}
         # Reservoir order (R1, R2, ...) reads more naturally than port order.
         items = sorted(taps.items(), key=lambda kv: (kv[1] is None, kv[1]))
         n = len(items)
-        if n == 0:
-            return pa_in
         _hl_rid, hl_set = self._active_highlight()
-        self._label(
-            painter, area.left(), area.top() - 14, "on pump_a", _MUTED, True
-        )
-        rail_x = area.right() - 6
-        gap = 6.0
-        box_h = max(15.0, min((area.height() - (n - 1) * gap) / n, 32.0))
-        box_w = max(30.0, rail_x - area.left() - 10)
-        legs = []  # (box, port, rid, cy, active, on_route)
-        for i, (port, rid) in enumerate(items):
-            box_top = area.top() + i * (box_h + gap)
-            box = QRectF(area.left(), box_top, box_w, box_h)
-            self._res_rects[rid] = box
-            cy = box.center().y()
-            active = a_valve is not None and a_valve == port
-            on_route = (direct.get("address"), port) in hl_set
-            legs.append((box, port, rid, cy, active, on_route))
 
+        # The V1 hub sits at the top-centre of the column, sized like the MVP
+        # hubs; the mux feed joins it from above.
+        hub_r = max(12.0, min(min(area.width(), area.height()) * 0.09, 22.0))
+        hub = QPointF(area.center().x(), area.top() + hub_r + 4)
+        rail_x = area.right() - 6
         m_port = direct.get("mux_port")
         mux_active = m_port is not None and a_valve == m_port
-        inlet_active = mux_active or any(leg[4] for leg in legs)
-        # Shared vertical rail spanning the taps and pump_a's inlet height.
-        cys = [leg[3] for leg in legs] + [pa_in.y()]
-        rail_top, rail_bot = min(cys), max(cys)
-        painter.setPen(QPen(QColor(88, 92, 100), 1.8))
-        painter.drawLine(QPointF(rail_x, rail_top), QPointF(rail_x, rail_bot))
-        # Tap stubs (box -> rail), then rail -> inlet, then the boxes on top.
-        for box, port, rid, cy, active, on_route in legs:
-            self._draw_tube(
-                painter,
-                [QPointF(box.right(), cy), QPointF(rail_x, cy)],
-                active,
-                on_route,
+
+        # Tap reservoir boxes, stacked below the hub (one column — the band is
+        # narrow). Each is wired hub -> down the right rail -> into its right
+        # edge, the same radial idiom the MVP valves use.
+        legs = []  # (prio, pts, active, on_route, box, port, rid)
+        if n:
+            gap = 6.0
+            grid_top = hub.y() + hub_r + 14
+            box_h = max(
+                15.0,
+                min((area.bottom() - grid_top - (n - 1) * gap) / n, 30.0),
             )
+            box_w = max(30.0, rail_x - area.left() - 10)
+            for i, (port, rid) in enumerate(items):
+                box_top = grid_top + i * (box_h + gap)
+                box = QRectF(area.left(), box_top, box_w, box_h)
+                self._res_rects[rid] = box
+                cy = box.center().y()
+                pts = [
+                    hub,
+                    QPointF(rail_x, hub.y() + hub_r),
+                    QPointF(rail_x, cy),
+                    QPointF(box.right(), cy),
+                ]
+                active = a_valve is not None and a_valve == port
+                on_route = (address, port) in hl_set
+                prio = 2 if on_route else (1 if active else 0)
+                legs.append((prio, pts, active, on_route, box, port, rid))
+
+        # The valve's common leg: hub -> down the right rail -> pump_a inlet.
+        # Lit when the valve is aspirating from any reservoir or the mux feed.
+        inlet_active = mux_active or any(leg[2] for leg in legs)
         self._draw_tube(
-            painter, [QPointF(rail_x, pa_in.y()), pa_in], inlet_active, False
+            painter,
+            [
+                hub,
+                QPointF(rail_x, hub.y() + hub_r),
+                QPointF(rail_x, pa_in.y()),
+                pa_in,
+            ],
+            inlet_active,
+            False,
         )
-        for box, port, rid, cy, active, on_route in legs:
+        # Tap tubes (idle, then active, then on-route last so it reads on top).
+        for prio, pts, active, on_route, *_ in sorted(
+            legs, key=lambda leg_: leg_[0]
+        ):
+            self._draw_tube(painter, pts, active, on_route)
+        for _prio, _pts, active, _on_route, box, port, rid in legs:
             state = active if a_valve is not None else None
             self._draw_port(
                 painter, box, port, {"reservoir": rid}, state, False
             )
-        # The multiplexer feed joins the rail at its TOP (reached over the top
-        # of the column, so it never crosses a tap box).
-        return QPointF(rail_x, rail_top)
+        # The V1 hub on top of its tubes; labels 'V1' + the selected port.
+        self._draw_hub(painter, hub, hub_r, address, a_valve)
+        # The multiplexer feed joins the hub from above.
+        return QPointF(hub.x(), hub.y() - hub_r)
 
     def _draw_pump(self, painter, r, name, snap, in_label, out_label):
         """Draw a syringe pump: barrel with a fill level + valve state."""

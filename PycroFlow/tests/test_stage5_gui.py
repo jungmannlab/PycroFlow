@@ -3317,6 +3317,59 @@ class TestFluidSchematic(unittest.TestCase):
             FluidSchematic._active_reservoir(routes, {2: 1, 1: 5}), 6
         )
 
+    def test_renders_pump_a_valve_hub_without_direct_taps(self):
+        # A distribution-valve pump_a whose reservoirs all route through the
+        # multiplexer still draws its own V1 hub (the column is reserved on the
+        # valve, not only when it carries direct taps) and must not raise.
+        from PyQt6.QtGui import QPixmap
+        from PycroFlow.services import SystemService
+        from PycroFlow.gui.widgets.fluid_schematic import FluidSchematic
+
+        svc = SystemService()
+        svc._setup = {
+            "setup": "DistribRig",
+            "fluid": {
+                "pumps": {
+                    "pump_a": {
+                        "address": 1,
+                        "valve_type": "8-5",
+                        "input_pos": 1,
+                        "output_pos": 8,
+                    },
+                    "pump_out": {"address": 0, "valve_type": "Y"},
+                },
+                "multiplexer": {
+                    "driver": "hamilton-mvp",
+                    "valves": [{"address": 2, "valve_type": "8-5"}],
+                },
+                "flush_pos": {"inject": 8, "flush": 7},
+                # Every reservoir reaches pump_a through the mux (port 1 bridge);
+                # none taps pump_a's valve directly.
+                "reservoirs": [
+                    {"id": 1, "valve_pos": {2: 8, 1: 1}},
+                    {"id": 2, "valve_pos": {2: 7, 1: 1}},
+                ],
+            },
+        }
+        topo = svc.fluid_topology()
+        # The distribution valve is present even though it has no direct taps.
+        self.assertIsNotNone(topo["pump_a_direct"])
+        self.assertEqual(topo["pump_a_direct"]["taps"], {})
+        widget = FluidSchematic()
+        widget.resize(900, 460)
+        widget.set_topology(topo)
+        widget.set_state(
+            {
+                "multiplexer": None,
+                "valves": {2: 8, 1: 1},
+                "pump_a": {"valve": 1, "volume": 0.0, "capacity": 500.0},
+                "pump_out": {"valve": "in", "volume": 0.0, "capacity": 5000.0},
+            }
+        )
+        pix = QPixmap(widget.size())
+        widget.render(pix)  # exercises the V1 hub paint path
+        self.assertFalse(pix.isNull())
+
     def test_reservoir_labels_render_names_and_dim_unused(self):
         from PyQt6.QtGui import QPixmap
         from PycroFlow.services import SystemService
