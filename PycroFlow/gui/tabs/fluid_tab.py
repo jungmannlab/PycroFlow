@@ -249,11 +249,15 @@ class FluidTab(QWidget):
             initial = 0.0
 
         from PycroFlow.protocols.timing import format_volume
-        from PycroFlow.protocols.volume_simulation import simulate_volumes
+        from PycroFlow.protocols.volume_simulation import (
+            round_boundaries,
+            simulate_volumes,
+        )
 
         trace = simulate_volumes(
             protocol, sample_initial=initial, sample_capacity=capacity
         )
+        rounds = round_boundaries(protocol)
         labels = self._reservoir_label_map(design)
 
         reservoir_series = []
@@ -274,7 +278,9 @@ class FluidTab(QWidget):
         reservoir_series.append(
             {"name": "waste", "color": "#9aa0ac", "values": trace.waste}
         )
-        self.reservoir_plot.set_series(reservoir_series)
+        self.reservoir_plot.set_series(
+            reservoir_series, round_boundaries=rounds
+        )
 
         thr_label = (
             "capacity {}".format(format_volume(capacity)) if capacity else ""
@@ -283,6 +289,7 @@ class FluidTab(QWidget):
             [{"name": "sample", "color": "#f9e2af", "values": trace.sample}],
             threshold=capacity,
             threshold_label=thr_label,
+            round_boundaries=rounds,
         )
 
         over = trace.overflow_amount()
