@@ -5,7 +5,8 @@ Sections:
 * **Manual control** — a dropdown picks one of three pump operations (a single
   pump stroke, a pump move between an input and an output reservoir, or a full
   fluid move: the protocol's simultaneous inject + extract), with only the
-  selected operation's controls shown; plus direct valve routing.
+  selected operation's controls shown; plus direct reservoir-valve routing and
+  a pump-valve mover (switch a distribution-valve pump's port with no stroke).
 * **STOP ALL MOVES** — a standalone emergency button.
 
 All commands go through
@@ -83,6 +84,7 @@ class FluidTab(QWidget):
             self.move_btn,
             self.full_btn,
             self.valve_btn,
+            self.pump_valve_btn,
             self.open_valves_btn,
             self.close_valves_btn,
         ]
@@ -413,6 +415,7 @@ class FluidTab(QWidget):
         # Valve routing stays visible for every mode: the pump operations
         # above draw from / push to wherever the valves currently point.
         outer.addWidget(self._build_valve_group())
+        outer.addWidget(self._build_pump_valve_group())
         self._refresh_reservoirs()
         return box
 
@@ -431,8 +434,14 @@ class FluidTab(QWidget):
         self.stroke_action = QComboBox()
         self.stroke_action.addItem("Draw (pickup)", "pickup")
         self.stroke_action.addItem("Expel (dispense)", "dispense")
+        # Port carries its value as item data: "in"/"out" are the Y-valve
+        # sides (resolved through the pump's input_pos/output_pos), while
+        # 1–8 address a distribution valve's ports directly.
         self.stroke_port = QComboBox()
-        self.stroke_port.addItems(["in", "out"])
+        self.stroke_port.addItem("in", "in")
+        self.stroke_port.addItem("out", "out")
+        for _n in range(1, 9):
+            self.stroke_port.addItem(str(_n), _n)
         self.stroke_pump.setToolTip(
             "pump_a drives liquid from a reservoir to the sample; "
             "pump_out is the extraction (waste) pump."
@@ -450,9 +459,10 @@ class FluidTab(QWidget):
             "'Expel' dispenses out of it. One stroke only — not a round trip."
         )
         self.stroke_port.setToolTip(
-            "Which syringe valve side the stroke moves through: 'in' = the "
+            "Which syringe valve position the stroke moves through. 'in' = the "
             "reservoir side (as currently routed), 'out' = the sample/waste "
-            "side."
+            "side — the only two choices on a 2-port Y valve. On a "
+            "distribution-valve pump, 1–8 address a port directly."
         )
         sform.addRow("Pump", self.stroke_pump)
         sform.addRow("Volume (µL)", self.stroke_vol)
@@ -617,6 +627,41 @@ class FluidTab(QWidget):
         self.valve_btn.clicked.connect(self._on_set_valves)
         self.valve_res.currentIndexChanged.connect(self._update_route_hint)
         return valve
+
+    def _build_pump_valve_group(self):
+        # Move a pump's own distribution valve, with no stroke. On a 2-port Y
+        # valve this is just in/out; a distribution-valve pump has ports 1–8
+        # that the reservoir-routing above never reaches directly, so this
+        # exposes them for plumbing checks.
+        box = QGroupBox("Move pump valve")
+        form = QFormLayout(box)
+        self.pump_valve_pump = QComboBox()
+        self.pump_valve_pump.addItems(["pump_a", "pump_out"])
+        self.pump_valve_pump.setToolTip(
+            "Which pump's integrated valve to move."
+        )
+        self.pump_valve_pos = QComboBox()
+        self.pump_valve_pos.addItem("in", "in")
+        self.pump_valve_pos.addItem("out", "out")
+        for n in range(1, 9):
+            self.pump_valve_pos.addItem(str(n), n)
+        self.pump_valve_pos.setToolTip(
+            "Valve position to move to: 'in' / 'out' (the only choices on a "
+            "2-port Y valve, resolved via the pump's input_pos/output_pos), "
+            "or 1–8 to address a distribution valve's port directly."
+        )
+        self.pump_valve_btn = QPushButton("Move valve")
+        form.addRow("Pump", self.pump_valve_pump)
+        form.addRow("Position", self.pump_valve_pos)
+        form.addRow(self.pump_valve_btn)
+        form.addRow(
+            self._hint(
+                "Valve only — no liquid is moved. Use this to check that each "
+                "port of a distribution-valve pump actually switches."
+            )
+        )
+        self.pump_valve_btn.clicked.connect(self._on_move_pump_valve)
+        return box
 
     def refresh(self):
         """Update the connection label and the setup's reservoir list."""
@@ -843,7 +888,7 @@ class FluidTab(QWidget):
         kwargs = dict(
             vol=vol,
             action=self.stroke_action.currentData(),
-            port=self.stroke_port.currentText(),
+            port=self.stroke_port.currentData(),
         )
         if vel is not None:
             kwargs["velocity"] = vel
@@ -852,6 +897,15 @@ class FluidTab(QWidget):
                 self.stroke_pump.currentText(), **kwargs
             ),
             "Pump stroke",
+        )
+
+    def _on_move_pump_valve(self):
+        self._run(
+            lambda: self._svc.set_pump_valve(
+                self.pump_valve_pump.currentText(),
+                self.pump_valve_pos.currentData(),
+            ),
+            "Move pump valve",
         )
 
     def _on_move(self):

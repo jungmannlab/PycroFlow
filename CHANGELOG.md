@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Distribution-valve pump support in the Fluid tab manual controls.** The
+  single-stroke "Port" dropdown now offers numbered positions 1–8 in addition
+  to `in` / `out`, and a new **Move pump valve** control switches a pump's
+  integrated valve to any position (`in` / `out` / 1–8) without a stroke — so a
+  distribution-valve pump head (e.g. the 8-port valve on newer rigs) can have
+  each port reached and verified, where the 2-port `in` / `out` of a Y valve
+  could not. `SystemService.single_stroke` now accepts an integer `port`, and a
+  new `SystemService.set_pump_valve(pump, pos)` drives the valve alone. The
+  numeric positions map to the PSD distribution-valve move command; `in` / `out`
+  still resolve through the pump's `input_pos` / `output_pos` config.
+
 - **Live sample-level gauge in the fluid schematic.** The sample box now shows a
   liquid-level bar (like the pump syringe barrels), fed per step from the volume
   simulation at the running step — scaled to the sample capacity, or the run's

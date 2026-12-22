@@ -385,6 +385,57 @@ class TestSystemService(unittest.TestCase):
         with self.assertRaises(ValueError):
             svc.single_stroke("pump_a", 10.0, action="flush", port="in")
 
+    def test_single_stroke_numeric_port_addresses_valve_position(self):
+        # A distribution-valve pump: the stroke moves through a numbered port,
+        # which is forwarded verbatim to set_valve (not remapped to in/out).
+        fluid = MagicMock()
+        fluid.pump_a = MagicMock()
+        fluid.pump_a.syringe_volume = 500
+        svc = SystemService(fluid_system=fluid)
+        svc.single_stroke("pump_a", 100.0, action="pickup", port=3)
+        fluid.pump_a.set_valve.assert_called_once_with(3)
+
+    def test_single_stroke_rejects_bad_port(self):
+        fluid = MagicMock()
+        fluid.pump_a = MagicMock()
+        fluid.pump_a.syringe_volume = 500
+        svc = SystemService(fluid_system=fluid)
+        with self.assertRaises(ValueError):
+            svc.single_stroke("pump_a", 10.0, action="pickup", port=9)
+        fluid.pump_a.set_valve.assert_not_called()
+
+    def test_set_pump_valve_moves_valve_only(self):
+        # Moves the valve with no stroke — exactly one set_valve, no pumping.
+        fluid = MagicMock()
+        fluid.pump_a = MagicMock()
+        svc = SystemService(fluid_system=fluid)
+        svc.set_pump_valve("pump_a", 5)
+        fluid.pump_a.set_valve.assert_called_once_with(5)
+        fluid.pump_a.pickup.assert_not_called()
+        fluid.pump_a.dispense.assert_not_called()
+
+    def test_set_pump_valve_accepts_in_out(self):
+        fluid = MagicMock()
+        fluid.pump_out = MagicMock()
+        svc = SystemService(fluid_system=fluid)
+        svc.set_pump_valve("pump_out", "out")
+        fluid.pump_out.set_valve.assert_called_once_with("out")
+
+    def test_set_pump_valve_rejects_bad_position(self):
+        fluid = MagicMock()
+        fluid.pump_a = MagicMock()
+        svc = SystemService(fluid_system=fluid)
+        with self.assertRaises(ValueError):
+            svc.set_pump_valve("pump_a", 0)
+        fluid.pump_a.set_valve.assert_not_called()
+
+    def test_set_pump_valve_unknown_pump_raises_keyerror(self):
+        fluid = MagicMock(spec=["pump_a"])
+        fluid.pump_a = MagicMock()
+        svc = SystemService(fluid_system=fluid)
+        with self.assertRaises(KeyError):
+            svc.set_pump_valve("pump_z", "in")
+
     def test_connection_states(self):
         svc = SystemService()
         self.assertEqual(
