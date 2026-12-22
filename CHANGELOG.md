@@ -49,6 +49,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **PSD distribution valves now home across all their ports (not just the first
+  ~6).** A PSD syringe pump carrying a multi-port distribution valve only ever
+  got the syringe `Z`/`Y` init ("assign valve output to the syringe side"),
+  which doesn't home the valve across its full rotation — so an 8-port head
+  reached only its first ~6 ports while the *same* valve on a standalone MVP
+  (which does send `initializeValve`) worked fully. `Pump.__init__` now sends
+  the MVP-style explicit valve init (`initializeValve` + `enableValveMovement`)
+  for a distribution valve, after the syringe init, so all ports are reachable.
+  Plain Y / single valves are unchanged.
+
 - **Doctor valve-type check no longer false-alarms on a Y valve.** A Y / single
   valve drives in/out with the I/O position commands regardless of the
   firmware's valve-type code, so a mismatch there is harmless — the check now
