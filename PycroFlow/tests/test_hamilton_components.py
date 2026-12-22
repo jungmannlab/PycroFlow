@@ -191,6 +191,33 @@ class HamiltonDeviceTest(unittest.TestCase):
         pump = self._pump()
         self.assertEqual(pump.get_valve_type(), "1")
 
+    def test_distribution_valve_initializes_the_valve(self):
+        # A distribution-valve PSD gets the MVP-style explicit valve init
+        # (initializeValve h20000 + enableValveMovement) so it homes across all
+        # ports — the fix for an 8-port head only reaching ~6 ports. Sent even
+        # with set_valve_type off (it is the valve homing, not the type).
+        before = len(self.fake.command_log)
+        Pump(
+            "2",
+            "500u",
+            instrument_type="4",
+            valve_type="8-5",
+            output_pos=8,
+            input_pos=1,
+            set_valve_type=False,
+            pause_flag=self.flag,
+            abort_flag=self.flag,
+        )
+        sent = [msg for _, msg in self.fake.command_log[before:]]
+        self.assertTrue(any("h20000" in m for m in sent), sent)
+        self.assertTrue(any("h20001" in m for m in sent), sent)
+
+    def test_y_valve_does_not_initialize_distribution_valve(self):
+        before = len(self.fake.command_log)
+        self._pump()  # valve_type Y
+        sent = [msg for _, msg in self.fake.command_log[before:]]
+        self.assertFalse(any("h20000" in m for m in sent), sent)
+
     def test_set_valve_type_false_skips_configuration(self):
         # Opting out leaves the valve-type command unsent, so the DIP / hardware
         # config governs (the escape hatch for a pump the software override

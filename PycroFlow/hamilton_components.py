@@ -597,6 +597,23 @@ class Pump:
             + self.psd.command.executeCommandBuffer(),
             waitForPump=True,
         )
+        # A distribution valve on a PSD needs the same explicit valve
+        # initialization the standalone MVP valves get. The ``Z`` / ``Y``
+        # syringe init above assigns the valve to the syringe's output-side
+        # reference, which does NOT home a multi-port distribution valve across
+        # its full range — the symptom being an 8-port head that only reaches
+        # its first ~6 ports. ``initializeValve`` (h20000) + ``enableValveMovement``
+        # mirror the MVP init that works, re-homing the valve for all its ports
+        # *after* the syringe init. Plain Y / single valves are left untouched.
+        if valve_type_code != "1":
+            ham.communication.sendCommand(
+                self.psd.asciiAddress,
+                self.psd.command.initializeValve()
+                + self.psd.command.enableValveMovement()
+                + self.psd.command.enableHFactorCommandsAndQueries()
+                + self.psd.command.executeCommandBuffer(),
+                waitForPump=True,
+            )
         # ham.communication.sendCommand(
         #     self.psd.asciiAddress,
         #     self.psd.command.standardHighResolutionSelection(resolution_mode),
