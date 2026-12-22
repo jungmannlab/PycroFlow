@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Distribution-valve pumps now move to every port, not just the first few.**
+  `Pump.__init__` never told the PSD its valve type, so the firmware kept its
+  power-on / DIP-switch default (commonly a 3-port valve) — an 8-port head would
+  then move to ports 1–3 but silently ignore 4–8. Init now sends the declared
+  `valve_type`'s port count (`setValveType`, e.g. `8-5` → 8-port) for
+  distribution valves. Plain Y / single valves are untouched, so existing rigs
+  are unchanged.
+
 ### Added
 
 - **Fluid schematic draws pump_a's distribution valve as a "V1" hub.** When

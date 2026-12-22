@@ -525,6 +525,28 @@ class Pump:
         else:
             init_cmd = "Z"
 
+        # Configure the valve's port count from the declared ``valve_type`` so a
+        # distribution valve accepts all of its ports. Without this the PSD keeps
+        # its power-on / DIP-switch default (commonly a 3-port valve), so a
+        # ``set_valve`` to any port beyond that silently does nothing — the
+        # symptom being an 8-port head that only moves to ports 1-3. Plain Y /
+        # single valves (mapped type ``'1'``) are left untouched, so their init
+        # path — and every existing Y-valve rig — is unchanged. An unknown
+        # valve_type is treated as a plain valve rather than breaking init.
+        try:
+            valve_type_code = map_valve_type(valve_type)
+        except KeyError:
+            valve_type_code = "1"
+        if valve_type_code != "1":
+            ham.communication.sendCommand(
+                self.psd.asciiAddress,
+                self.psd.command.enableHFactorCommandsAndQueries()
+                + self.psd.command.setValveType(int(valve_type_code))
+                + self.psd.command.enableValveMovement()
+                + self.psd.command.executeCommandBuffer(),
+                waitForPump=True,
+            )
+
         self.input_pos = input_pos
         self.output_pos = output_pos
         self.speed_factor = speed_factor
