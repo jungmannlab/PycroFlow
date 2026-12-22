@@ -112,17 +112,25 @@ def main():
     # PyInstaller one-file build each helper the stdlib launches re-executes this
     # exe, so without a guard they re-run main() and open a whole new PycroFlow
     # GUI — the "a second instance pops up when a run starts" bug.
-    #
-    # freeze_support() reroutes the '--multiprocessing-fork' worker children, but
-    # NOT the resource-tracker, which is launched as `exe -c "<code>"`; that one
-    # falls through to the GUI below. _mp_guard.install() does both: it calls
-    # freeze_support() and runs-then-exits the '-c' helper. No-op when not frozen.
-    from PycroFlow._mp_guard import install as _install_mp_guard
+    # freeze_support() reroutes the '--multiprocessing-fork' worker children.
+    import multiprocessing
 
-    _install_mp_guard()
+    multiprocessing.freeze_support()
 
     home = _user_dir()
     os.makedirs(home, exist_ok=True)
+
+    # Catch-all for any OTHER re-exec of the exe (the resource tracker, launched
+    # as `exe -c "<code>"`, or anything freeze_support doesn't handle): run the
+    # tracker helper if that's what this is, otherwise bail via the
+    # process-ownership sentinel — so no child re-exec ever reaches the GUI.
+    # Writes pycroflow-launch.log in `home` to diagnose any path that slips
+    # through. Runs after home is known so it can log there; no-op when not
+    # frozen.
+    from PycroFlow._mp_guard import guard_frozen_child
+
+    guard_frozen_child(log_dir=home)
+
     # Resolve .env (setup_core.env_path), user setups (configs.user_setups_dir)
     # and the CWD-relative logs to this persistent dir — NOT the wiped onefile
     # unpack dir that PycroFlow.__file__ points at when frozen.
