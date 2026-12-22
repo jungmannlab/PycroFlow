@@ -501,12 +501,22 @@ class FluidTab(QWidget):
         self.move_pickup_res.setToolTip(
             "Reservoir id to route to before each pickup. Leave blank to "
             "keep the current routing. Only reservoirs the loaded design "
-            "uses can be routed to here."
+            "uses can be routed to here. Entering one locks the pickup dir to "
+            "'in' (a reservoir is always on the input side)."
         )
         self.move_dispense_res.setToolTip(
             "Reservoir id to route to before each dispense. Leave blank to "
-            "keep the current routing."
+            "keep the current routing. Entering one locks the dispense dir to "
+            "'in' (a reservoir is always on the input side)."
         )
+        dir_tip = (
+            "Which syringe side this half of the move goes through: 'in' = the "
+            "reservoir/manifold side, 'out' = the sample/waste side. Auto-set "
+            "to 'in' and locked while a reservoir is chosen above, since a "
+            "reservoir is only reachable through the input side."
+        )
+        self.move_pickup_dir.setToolTip(dir_tip)
+        self.move_dispense_dir.setToolTip(dir_tip)
         self.move_vol.setToolTip(
             "Total volume, split into syringe-sized strokes; the valves are "
             "re-routed for every pickup and dispense of each stroke."
@@ -530,8 +540,25 @@ class FluidTab(QWidget):
                 "so ids it does not use are rejected."
             )
         )
+        # A chosen reservoir is always on the input side, so lock its dir to
+        # 'in' (and disable the control) while an id is entered — otherwise the
+        # executor silently ignores a reservoir whose dir is left at 'out'.
+        self.move_pickup_res.textChanged.connect(self._sync_move_dirs)
+        self.move_dispense_res.textChanged.connect(self._sync_move_dirs)
+        self._sync_move_dirs()
         self.move_btn.clicked.connect(self._on_move)
         return move
+
+    def _sync_move_dirs(self):
+        """Lock a Pump-move dir to 'in' while its reservoir field is set."""
+        for res_edit, dir_combo in (
+            (self.move_pickup_res, self.move_pickup_dir),
+            (self.move_dispense_res, self.move_dispense_dir),
+        ):
+            has_res = bool(res_edit.text().strip())
+            if has_res:
+                dir_combo.setCurrentText("in")
+            dir_combo.setEnabled(not has_res)
 
     def _build_full_move_panel(self):
         # Full fluid move: the protocol's inject done manually — pump_a drives

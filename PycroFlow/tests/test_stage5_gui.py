@@ -2954,14 +2954,32 @@ class TestFluidTab(unittest.TestCase):
         tab._on_move_pump_valve()
         svc.set_pump_valve.assert_called_once_with("pump_out", "out")
 
+    def test_move_reservoir_locks_dir_to_in(self):
+        # Choosing a reservoir forces its dir to 'in' and disables the control
+        # (a reservoir is only reachable through the input side); clearing the
+        # field re-enables it for a free in/out choice.
+        tab, _ = self._tab()
+        # Start blank: both dir controls are enabled.
+        self.assertTrue(tab.move_pickup_dir.isEnabled())
+        self.assertTrue(tab.move_dispense_dir.isEnabled())
+        # A dispense reservoir left at 'out' would be silently ignored, so it
+        # is coerced to 'in' and locked.
+        tab.move_dispense_dir.setCurrentText("out")
+        tab.move_dispense_res.setText("7")
+        self.assertEqual(tab.move_dispense_dir.currentText(), "in")
+        self.assertFalse(tab.move_dispense_dir.isEnabled())
+        # The pickup side is untouched while its own field is blank.
+        self.assertTrue(tab.move_pickup_dir.isEnabled())
+        # Clearing the field frees the control again.
+        tab.move_dispense_res.clear()
+        self.assertTrue(tab.move_dispense_dir.isEnabled())
+
     def test_move_includes_reservoirs(self):
         tab, svc = self._tab()
         tab.move_pump.setCurrentText("pump_a")
         tab.move_vol.setText("80")
         tab.move_pickup_res.setText("5")
         tab.move_dispense_res.setText("7")
-        tab.move_pickup_dir.setCurrentText("in")
-        tab.move_dispense_dir.setCurrentText("in")
         tab._on_move()
         svc.manual_pump.assert_called_once_with(
             "pump_a",
