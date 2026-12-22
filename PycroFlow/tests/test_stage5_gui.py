@@ -3418,6 +3418,62 @@ class TestFluidSchematic(unittest.TestCase):
             FluidSchematic._active_reservoir(routes, {2: 1, 1: 5}), 6
         )
 
+    def test_at_side_resolves_configured_in_out(self):
+        # A leg/label is lit by matching the reported position against the
+        # pump's configured input_pos/output_pos, not the literal 'in'/'out' —
+        # so a swapped config lights the right side.
+        from PycroFlow.gui.widgets.fluid_schematic import FluidSchematic
+
+        at = FluidSchematic._at_side
+        # Default mapping: 'in' is the input side.
+        self.assertTrue(at("in", "in", "in"))
+        self.assertFalse(at("out", "in", "in"))
+        # Swapped: input_pos='out' -> the 'out' position IS the input side.
+        self.assertTrue(at("out", "out", "in"))
+        self.assertFalse(at("in", "out", "in"))
+        # Unconfigured -> falls back to the literal default.
+        self.assertTrue(at("in", None, "in"))
+        # Distribution-valve numeric ports compare directly.
+        self.assertTrue(at(3, 3, "in"))
+        self.assertFalse(at(5, 1, "in"))
+
+    def test_swapped_pump_out_renders_without_error(self):
+        # Regression for the in/out-inversion fix: a pump_out whose
+        # input_pos/output_pos are swapped paints (the extraction leg + label
+        # now resolve through the configured sides).
+        from PyQt6.QtGui import QPixmap
+        from PycroFlow.gui.widgets.fluid_schematic import FluidSchematic
+
+        widget = FluidSchematic()
+        widget.resize(900, 460)
+        widget.set_topology(
+            {"pumps": {"pump_a": True, "pump_out": True}, "multiplexer": None}
+        )
+        widget.set_state(
+            {
+                "multiplexer": None,
+                "valves": {},
+                "pump_a": {
+                    "valve": "in",
+                    "input_pos": "in",
+                    "output_pos": "out",
+                    "volume": 100,
+                    "capacity": 500,
+                },
+                # Drawing from sample: valve_pos == input_pos == 'out'.
+                "pump_out": {
+                    "valve": "out",
+                    "input_pos": "out",
+                    "output_pos": "in",
+                    "volume": 0,
+                    "capacity": 5000,
+                },
+            }
+        )
+        pix = QPixmap(widget.size())
+        widget.render(pix)
+        self.assertFalse(pix.isNull())
+
     def test_renders_pump_a_valve_hub_without_direct_taps(self):
         # A distribution-valve pump_a whose reservoirs all route through the
         # multiplexer still draws its own V1 hub (the column is reserved on the

@@ -1578,6 +1578,12 @@ class SystemService:
             volume = max(0.0, min(volume, capacity))
         return {
             "valve": getattr(pump, "valve_pos", None),
+            # The pump's configured 'in'/'out' sides. set_valve('in'/'out')
+            # stores the *resolved* input_pos/output_pos as valve_pos, so the
+            # schematic lights a leg by matching the reported position against
+            # these — which reflects a swapped input_pos/output_pos.
+            "input_pos": getattr(pump, "input_pos", None),
+            "output_pos": getattr(pump, "output_pos", None),
             "volume": volume,
             "capacity": capacity,
         }

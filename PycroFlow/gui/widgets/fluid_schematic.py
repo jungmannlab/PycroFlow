@@ -902,9 +902,11 @@ class FluidSchematic(QWidget):
 
         a_valve = pa.get("valve") if pa else None
         pa_in = QPointF(pa_rect.left(), pa_rect.center().y())
-        # pump_a leg activity. For a plain Y valve, 'in' lights the syringe<->
-        # multiplexer leg and 'out' the syringe<->sample leg. For a
-        # distribution valve, the live position is a port number, so each leg
+        # pump_a leg activity. For a plain Y valve, the input side lights the
+        # syringe<->multiplexer leg and the output side the syringe<->sample
+        # leg — matched against the pump's configured input_pos/output_pos (not
+        # the literal 'in'/'out'), so a swapped config lights the right leg. For
+        # a distribution valve, the live position is a port number, so each leg
         # lights when that port is selected (sample/flush/mux-feed ports).
         if direct:
             s_port = direct.get("sample_port")
@@ -914,8 +916,10 @@ class FluidSchematic(QWidget):
             leg_waste_active = w_port is not None and a_valve == w_port
             leg_mux_active = m_port is not None and a_valve == m_port
         else:
-            leg_mux_active = a_valve == "in"
-            leg_sample_active = a_valve == "out"
+            pa_in_pos = pa.get("input_pos") if pa else None
+            pa_out_pos = pa.get("output_pos") if pa else None
+            leg_mux_active = self._at_side(a_valve, pa_in_pos, "in")
+            leg_sample_active = self._at_side(a_valve, pa_out_pos, "out")
             leg_waste_active = False
 
         # pump_a's directly-wired reservoir taps (left column); returns the
@@ -957,13 +961,17 @@ class FluidSchematic(QWidget):
             QPointF(sample_rect.center().x(), sample_rect.top()),
             leg_sample_active,
         )
-        # sample -> pump_out (extraction leg; lit when pump_out draws 'in').
+        # sample -> pump_out (extraction leg; lit when pump_out is on its input
+        # side, drawing from the sample — matched against pump_out's configured
+        # input_pos so a swapped in/out lights the right leg).
         po_valve = po.get("valve") if po else None
+        po_in_pos = po.get("input_pos") if po else None
+        po_out_pos = po.get("output_pos") if po else None
         self._draw_link(
             painter,
             QPointF(sample_rect.center().x(), sample_rect.bottom()),
             QPointF(po_rect.center().x(), po_rect.top()),
-            po_valve == "in",
+            self._at_side(po_valve, po_in_pos, "in"),
         )
         # The single waste container is fed from the right: pump_out's
         # extraction leg into its bottom, and pump_a's flush leg (when wired)
@@ -974,7 +982,7 @@ class FluidSchematic(QWidget):
                 painter,
                 QPointF(po_rect.right(), po_rect.center().y()),
                 QPointF(waste_rect.center().x(), waste_rect.bottom()),
-                po_valve == "out",
+                self._at_side(po_valve, po_out_pos, "out"),
             )
             if flush_wired:
                 self._draw_link(
@@ -1012,6 +1020,20 @@ class FluidSchematic(QWidget):
                 {"used_vol": used, "total_vol": total},
                 "waste",
             )
+
+    @staticmethod
+    def _at_side(valve, configured, default):
+        """True when a pump's reported position is its configured in/out side.
+
+        Orchestration drives a pump with ``set_valve('in'/'out')``, which stores
+        the *resolved* ``input_pos`` / ``output_pos`` as ``valve_pos``. Matching
+        the reported position against the configured side (not the literal
+        ``'in'`` / ``'out'``) is what makes a swapped ``input_pos`` /
+        ``output_pos`` light the correct leg. Falls back to the literal when the
+        side is not configured.
+        """
+        target = configured if configured is not None else default
+        return valve == target
 
     def _draw_link(self, painter, p1, p2, active):
         pen = QPen(_ACTIVE if active else _IDLE, 3 if active else 2)
@@ -1187,14 +1209,17 @@ class FluidSchematic(QWidget):
         f.setPointSizeF(8)
         painter.setFont(f)
         valve = snap.get("valve") if snap else None
-        if valve == "in":
-            vtxt = "valve: IN → {}".format(in_label)
-        elif valve == "out":
-            vtxt = "valve: OUT → {}".format(out_label)
-        elif isinstance(valve, bool):
+        in_pos = snap.get("input_pos") if snap else None
+        out_pos = snap.get("output_pos") if snap else None
+        if isinstance(valve, bool) or valve is None:
             vtxt = "valve: —"
+        elif self._at_side(valve, in_pos, "in"):
+            # On the configured input side (resolves a swapped input_pos).
+            vtxt = "valve: IN → {}".format(in_label)
+        elif self._at_side(valve, out_pos, "out"):
+            vtxt = "valve: OUT → {}".format(out_label)
         elif isinstance(valve, int):
-            # A distribution-valve pump reports its selected port number.
+            # A distribution-valve pump at one of its numbered ports.
             vtxt = "valve: port {}".format(valve)
         else:
             vtxt = "valve: —"

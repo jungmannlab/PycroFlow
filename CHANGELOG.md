@@ -27,6 +27,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Live schematic lights the right leg when a pump's in/out is swapped.** The
+  wiring schematic decided which leg (reservoir/mux vs sample/waste) was active
+  by comparing the pump's reported valve position against the literal `in`/`out`
+  — ignoring a setup that swaps `input_pos`/`output_pos`. It now matches against
+  each pump's configured sides (exposed in the live state), so a pump_out wired
+  with `in`→sample / `out`→waste lights the extraction leg (and labels "IN →
+  sample") correctly. Distribution-valve port lighting is unchanged.
+
 - **Distribution-valve pumps now move to every port, not just the first few.**
   `Pump.__init__` never told the PSD its valve type, so the firmware kept its
   power-on / DIP-switch default (commonly a 3-port valve) — an 8-port head would

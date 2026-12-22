@@ -493,6 +493,26 @@ class TestSystemService(unittest.TestCase):
         with self.assertRaises(KeyError):
             svc.pump_valve_type("pump_z")
 
+    def test_fluid_state_snapshot_carries_in_out_pos(self):
+        # The schematic needs each pump's configured in/out sides to resolve a
+        # swapped input_pos/output_pos when lighting its legs.
+        fluid = MagicMock()
+        fluid.multiplexer = None
+        fluid.valve_a = {}
+        fluid.pump_out = None
+        fluid.pump_a = MagicMock(
+            valve_pos="out",
+            input_pos="out",
+            output_pos="in",
+            target_volume=0,
+            syringe_volume=500,
+        )
+        svc = SystemService(fluid_system=fluid)
+        snap = svc.fluid_state()["pump_a"]
+        self.assertEqual(snap["valve"], "out")
+        self.assertEqual(snap["input_pos"], "out")
+        self.assertEqual(snap["output_pos"], "in")
+
     def test_connection_states(self):
         svc = SystemService()
         self.assertEqual(
