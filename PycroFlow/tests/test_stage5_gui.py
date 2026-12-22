@@ -164,6 +164,15 @@ class TestSplash(unittest.TestCase):
         plot.set_current_step(None)
         self.assertIsNone(plot._current)
 
+    def test_schematic_sample_level_gauge(self):
+        from PycroFlow.gui.widgets.fluid_schematic import FluidSchematic
+
+        sch = FluidSchematic()
+        sch.set_sample_level(0.5, "100 µl")
+        self.assertEqual(sch._sample_fill, (0.5, "100 µl"))
+        sch.set_sample_level(None)
+        self.assertIsNone(sch._sample_fill)
+
     def test_make_splash_builds_a_painted_pixmap(self):
         from PyQt6.QtWidgets import QSplashScreen
 
