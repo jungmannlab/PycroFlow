@@ -221,6 +221,21 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertEqual(row.status, CheckStatus.WARN)
         self.assertIn("MISMATCH", row.detail)
 
+    def test_valve_type_row_ok_for_y_valve_despite_mismatch(self):
+        # A Y valve uses in/out commands regardless of the firmware's valve-type
+        # code, so firmware 0 vs config 1 (Y) must NOT warn — it's not a real
+        # problem (the pump still moves in/out).
+        sys = _FakeSys(
+            fluid=_FakeFluid(),
+            valve_types={"pump_out": "0"},  # firmware: unknown
+            configured_valve_types={"pump_out": "1"},  # config: Y
+        )
+        row = _by_name(DiagnosticsService(sys).run_all())[
+            "Fluid · pump_out valve type"
+        ]
+        self.assertEqual(row.status, CheckStatus.OK)
+        self.assertNotIn("MISMATCH", row.detail)
+
     def test_valve_type_row_skips_when_unavailable(self):
         rows = _by_name(
             DiagnosticsService(_FakeSys(fluid=_FakeFluid())).run_all()

@@ -345,9 +345,11 @@ class DiagnosticsService:
     def _valve_type_row(self, attr: str) -> CheckResult:
         """Report a pump's firmware-reported valve type vs the configured one.
 
-        A mismatch is the signature of a distribution valve stuck at a smaller
-        port count (ports beyond that count silently don't move) — e.g. an 8-5
-        pump the firmware still thinks is a 3- or 6-port valve.
+        For a **distribution** valve a mismatch is the signature of a head stuck
+        at a smaller port count (ports beyond that count silently don't move) —
+        e.g. an 8-5 pump the firmware still thinks is a 3- or 6-port valve. A
+        **Y / single** valve drives in/out regardless of its firmware code, so a
+        mismatch there is reported OK, not WARN.
         """
         from PycroFlow.hamilton_components import VALVE_TYPE_NAMES
 
@@ -363,6 +365,14 @@ class DiagnosticsService:
                 return CheckStatus.OK, detail
             cfg_name = VALVE_TYPE_NAMES.get(configured, "?")
             detail += "; config: type {} ({})".format(configured, cfg_name)
+            # A Y / single valve drives in/out with the I/O position commands
+            # regardless of the firmware's valve-type code, so a mismatch there
+            # is harmless — only a distribution valve's port count matters.
+            if configured == "1":
+                return (
+                    CheckStatus.OK,
+                    detail + " — in/out only, port count n/a",
+                )
             if configured != reported:
                 return CheckStatus.WARN, (
                     detail + " — MISMATCH: ports beyond the firmware's count "
