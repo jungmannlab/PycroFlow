@@ -490,16 +490,13 @@ class FluidTab(QWidget):
         self.move_pickup_res.setPlaceholderText("reservoir id (optional)")
         self.move_dispense_res = QLineEdit()
         self.move_dispense_res.setPlaceholderText("reservoir id (optional)")
-        # Pickup / dispense through a chosen valve position. 'in'/'out' are the
-        # Y-valve sides (resolved via the pump's input_pos/output_pos); 1-8
-        # address a distribution valve's port directly, so an 8-port pump can
-        # draw from / push to a specific port — the value is carried as item
-        # data (str for in/out, int for a port).
-        self.move_pickup_dir = self._make_valve_pos_combo()
-        self.move_dispense_dir = self._make_valve_pos_combo()
-        self.move_dispense_dir.setCurrentIndex(
-            self.move_dispense_dir.findData("out")
-        )
+        # Pickup / dispense through a chosen valve position. The options depend
+        # on the selected pump's valve (rebuilt by _refresh_move_dir_options):
+        # a distribution valve exposes ports 1-8, a Y / single valve only the
+        # 'in'/'out' sides. Value carried as item data (str for in/out, int for
+        # a port).
+        self.move_pickup_dir = QComboBox()
+        self.move_dispense_dir = QComboBox()
         self.move_pickup_res.setToolTip(
             "Reservoir id to route to before each pickup. Leave blank to "
             "keep the current routing. Only reservoirs the loaded design "
@@ -556,11 +553,44 @@ class FluidTab(QWidget):
                 self.move_dispense_res, self.move_dispense_dir
             )
         )
+        # Offer ports 1-8 only for a distribution-valve pump; a Y-valve pump
+        # (e.g. pump_out) gets just in/out. Rebuilt when the pump changes.
+        self.move_pump.currentTextChanged.connect(
+            self._refresh_move_dir_options
+        )
+        self._refresh_move_dir_options()
         self.move_btn.clicked.connect(self._on_move)
         return move
 
+    def _refresh_move_dir_options(self):
+        """Rebuild the Pump-move dir dropdowns for the selected pump's valve."""
+        with_ports = self._svc.pump_is_distribution_valve(
+            self.move_pump.currentText()
+        )
+        for combo, default in (
+            (self.move_pickup_dir, "in"),
+            (self.move_dispense_dir, "out"),
+        ):
+            prev = combo.currentData()
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItem("in", "in")
+            combo.addItem("out", "out")
+            if with_ports:
+                for n in range(1, 9):
+                    combo.addItem(str(n), n)
+            idx = combo.findData(prev)
+            combo.setCurrentIndex(idx if idx >= 0 else combo.findData(default))
+            combo.blockSignals(False)
+
     def _sync_move_dir(self, res_edit, dir_combo):
-        """Auto-select a Pump-move dir from the chosen reservoir's routing."""
+        """Auto-select a Pump-move dir from the chosen reservoir's routing.
+
+        Only pump_a carries reservoirs; for a Y-valve pump (pump_out) the
+        reservoir fields don't route, so leave the direction alone.
+        """
+        if self.move_pump.currentText() != "pump_a":
+            return
         txt = res_edit.text().strip()
         if not txt:
             return
@@ -977,6 +1007,7 @@ class FluidTab(QWidget):
         )
         if not ok:
             return
+        pump_name = self.move_pump.currentText()
         pickup_dir = self.move_pickup_dir.currentData()
         dispense_dir = self.move_dispense_dir.currentData()
         kwargs = dict(
@@ -986,17 +1017,17 @@ class FluidTab(QWidget):
         )
         if vel is not None:
             kwargs["velocity"] = vel
-        # A reservoir is only routed (via _set_valves) when its side is on the
-        # input ('in'); a direct-tap reservoir resolves to a port instead and is
-        # reached by that port alone, so don't also pass the (then-ignored) id.
-        if pres is not None and pickup_dir == "in":
+        # Reservoirs belong to pump_a only, and are routed (via _set_valves)
+        # only when the side is the input ('in'); a direct-tap reservoir
+        # resolves to a port instead and is reached by that port alone, so
+        # don't also pass the (then-ignored) id.
+        is_pa = pump_name == "pump_a"
+        if pres is not None and is_pa and pickup_dir == "in":
             kwargs["pickup_res"] = pres
-        if dres is not None and dispense_dir == "in":
+        if dres is not None and is_pa and dispense_dir == "in":
             kwargs["dispense_res"] = dres
         self._run(
-            lambda: self._svc.manual_pump(
-                self.move_pump.currentText(), **kwargs
-            ),
+            lambda: self._svc.manual_pump(pump_name, **kwargs),
             "Pump move",
         )
 

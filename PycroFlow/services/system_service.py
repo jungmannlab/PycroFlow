@@ -1767,6 +1767,52 @@ class SystemService:
             return None
         return None
 
+    def configured_valve_type(self, pump_name):
+        """Mapped valve-type code for a pump from the loaded setup, or None.
+
+        Reads ``fluid.pumps.<pump_name>.valve_type`` and maps it the same way
+        the driver does (e.g. ``'8-5'`` → ``'6'``). None when there is no setup,
+        pump, or ``valve_type``, or the value is unrecognised.
+        """
+        if self._setup is None:
+            return None
+        pumps = (self._setup.get("fluid") or {}).get("pumps") or {}
+        vt = (pumps.get(pump_name) or {}).get("valve_type")
+        if vt is None:
+            return None
+        from PycroFlow.hamilton_components import map_valve_type
+
+        try:
+            return map_valve_type(vt)
+        except KeyError:
+            return None
+
+    def pump_is_distribution_valve(self, pump_name):
+        """True when a pump's configured valve has numbered ports (not Y).
+
+        Drives the manual Pump-move UI: a distribution valve exposes ports 1–8
+        to pick, a Y / single valve only ``in`` / ``out``.
+        """
+        code = self.configured_valve_type(pump_name)
+        return code is not None and code != "1"
+
+    def pump_valve_type(self, pump_name):
+        """Query a pump's firmware-reported valve-type code (serial round-trip).
+
+        Returns the code the pump *actually* reports (``'1'``–``'6'``), or None
+        when the pump can't be queried. Raises ``KeyError`` for an unknown pump.
+        """
+        self._require("fluid_system")
+        pump = getattr(self.fluid_system, pump_name, None)
+        if pump is None:
+            raise KeyError(
+                "no such pump on fluid_system: {!r}".format(pump_name)
+            )
+        getter = getattr(pump, "get_valve_type", None)
+        if not callable(getter):
+            return None
+        return getter()
+
     def full_fluid_move(
         self,
         reservoir_id: int,

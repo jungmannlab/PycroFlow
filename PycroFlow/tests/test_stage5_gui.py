@@ -2980,6 +2980,47 @@ class TestFluidTab(unittest.TestCase):
             "pump_a", vol=50.0, pickup_dir="in", dispense_dir="out"
         )
 
+    def test_move_dir_options_depend_on_pump(self):
+        # A distribution-valve pump (pump_a) exposes ports 1-8; a Y-valve pump
+        # (pump_out) only in/out — picked up when the pump selector changes.
+        tab, svc = self._tab()
+        svc.pump_is_distribution_valve.side_effect = lambda p: p == "pump_a"
+        tab.move_pump.setCurrentText("pump_a")
+        tab._refresh_move_dir_options()
+        datas = [
+            tab.move_pickup_dir.itemData(i)
+            for i in range(tab.move_pickup_dir.count())
+        ]
+        self.assertEqual(datas, ["in", "out", 1, 2, 3, 4, 5, 6, 7, 8])
+        tab.move_pump.setCurrentText("pump_out")  # fires the rebuild
+        datas = [
+            tab.move_dispense_dir.itemData(i)
+            for i in range(tab.move_dispense_dir.count())
+        ]
+        self.assertEqual(datas, ["in", "out"])
+
+    def test_move_pump_out_skips_reservoir_autoresolve(self):
+        # Reservoirs belong to pump_a; a pump_out move must not auto-resolve a
+        # pump_a port from the reservoir field.
+        tab, svc = self._tab()
+        svc.pump_is_distribution_valve.side_effect = lambda p: p == "pump_a"
+        tab.move_pump.setCurrentText("pump_out")
+        tab.move_pickup_res.setText("3")
+        svc.pump_a_move_dir.assert_not_called()
+
+    def test_move_pump_out_does_not_route_reservoir(self):
+        # Even if a reservoir id is typed, a pump_out move doesn't pass it.
+        tab, svc = self._tab()
+        svc.pump_is_distribution_valve.side_effect = lambda p: p == "pump_a"
+        tab.move_pump.setCurrentText("pump_out")
+        tab.move_vol.setText("40")
+        tab.move_pickup_res.setText("3")
+        tab.move_pickup_dir.setCurrentIndex(tab.move_pickup_dir.findData("in"))
+        tab._on_move()
+        svc.manual_pump.assert_called_once_with(
+            "pump_out", vol=40.0, pickup_dir="in", dispense_dir="out"
+        )
+
     def test_move_reservoir_direct_tap_autoselects_port(self):
         # A reservoir wired directly on pump_a's valve resolves to its port;
         # the move is reached by that port alone (no redundant reservoir id,

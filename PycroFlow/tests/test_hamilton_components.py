@@ -133,6 +133,27 @@ class HamiltonDeviceTest(unittest.TestCase):
             "8-port valve did not set valve type 6 at init: {}".format(sent),
         )
 
+    def test_get_valve_type_reports_configured_type(self):
+        # An 8-5 pump configures itself at init (setValveType 6); the valve-type
+        # query reads that back — the real diagnostic for "ports won't move".
+        pump = Pump(
+            "2",
+            "500u",
+            instrument_type="4",
+            valve_type="8-5",
+            output_pos=8,
+            input_pos=1,
+            pause_flag=self.flag,
+            abort_flag=self.flag,
+        )
+        self.assertEqual(pump.get_valve_type(), "6")
+
+    def test_y_valve_reports_type_1(self):
+        # A Y valve never sends setValveType, so the emulator reports its
+        # default type 1 (Y / single).
+        pump = self._pump()
+        self.assertEqual(pump.get_valve_type(), "1")
+
     def test_y_valve_does_not_set_valve_type(self):
         # A plain Y valve keeps the untouched init path (no h2100 set-valve-type)
         # so existing Y-valve rigs are unchanged.
