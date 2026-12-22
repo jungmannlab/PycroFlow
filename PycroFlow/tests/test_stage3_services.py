@@ -436,6 +436,30 @@ class TestSystemService(unittest.TestCase):
         with self.assertRaises(KeyError):
             svc.set_pump_valve("pump_z", "in")
 
+    def test_pump_a_move_dir_resolves_from_setup(self):
+        svc = SystemService()
+        svc._setup = {
+            "fluid": {
+                "pumps": {"pump_a": {"address": 1, "valve_type": "8-5"}},
+                "multiplexer": {
+                    "driver": "hamilton-mvp",
+                    "valves": [{"address": 2, "valve_type": "8-5"}],
+                },
+                "reservoirs": [
+                    {"id": 1, "valve_pos": {1: 7}},  # direct on pump_a port 7
+                    {"id": 7, "valve_pos": {2: 8, 1: 1}},  # via the mux
+                ],
+            }
+        }
+        # Direct tap -> its pump_a port; mux-routed -> the input side.
+        self.assertEqual(svc.pump_a_move_dir(1), 7)
+        self.assertEqual(svc.pump_a_move_dir(7), "in")
+        # Unknown reservoir -> None (caller leaves the direction alone).
+        self.assertIsNone(svc.pump_a_move_dir(99))
+
+    def test_pump_a_move_dir_none_without_setup(self):
+        self.assertIsNone(SystemService().pump_a_move_dir(1))
+
     def test_connection_states(self):
         svc = SystemService()
         self.assertEqual(

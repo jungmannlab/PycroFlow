@@ -2954,32 +2954,74 @@ class TestFluidTab(unittest.TestCase):
         tab._on_move_pump_valve()
         svc.set_pump_valve.assert_called_once_with("pump_out", "out")
 
-    def test_move_reservoir_locks_dir_to_in(self):
-        # Choosing a reservoir forces its dir to 'in' and disables the control
-        # (a reservoir is only reachable through the input side); clearing the
-        # field re-enables it for a free in/out choice.
-        tab, _ = self._tab()
-        # Start blank: both dir controls are enabled.
-        self.assertTrue(tab.move_pickup_dir.isEnabled())
-        self.assertTrue(tab.move_dispense_dir.isEnabled())
-        # A dispense reservoir left at 'out' would be silently ignored, so it
-        # is coerced to 'in' and locked.
-        tab.move_dispense_dir.setCurrentText("out")
-        tab.move_dispense_res.setText("7")
-        self.assertEqual(tab.move_dispense_dir.currentText(), "in")
-        self.assertFalse(tab.move_dispense_dir.isEnabled())
-        # The pickup side is untouched while its own field is blank.
-        self.assertTrue(tab.move_pickup_dir.isEnabled())
-        # Clearing the field frees the control again.
-        tab.move_dispense_res.clear()
-        self.assertTrue(tab.move_dispense_dir.isEnabled())
+    def test_move_dir_numeric_ports_pass_through(self):
+        # On a distribution-valve pump, Pump move can draw from / push to a
+        # specific port: the dir dropdowns offer 1-8, whose int data flows
+        # through as pickup_dir / dispense_dir (not an "in"/"out" label).
+        tab, svc = self._tab()
+        tab.move_pump.setCurrentText("pump_a")
+        tab.move_vol.setText("120")
+        tab.move_pickup_dir.setCurrentIndex(tab.move_pickup_dir.findData(7))
+        tab.move_dispense_dir.setCurrentIndex(
+            tab.move_dispense_dir.findData(8)
+        )
+        tab._on_move()
+        svc.manual_pump.assert_called_once_with(
+            "pump_a", vol=120.0, pickup_dir=7, dispense_dir=8
+        )
+
+    def test_move_dir_defaults_are_in_and_out(self):
+        # Backward-compatible defaults for the Y-valve case: draw from the
+        # input side, push to the output side.
+        tab, svc = self._tab()
+        tab.move_vol.setText("50")
+        tab._on_move()
+        svc.manual_pump.assert_called_once_with(
+            "pump_a", vol=50.0, pickup_dir="in", dispense_dir="out"
+        )
+
+    def test_move_reservoir_direct_tap_autoselects_port(self):
+        # A reservoir wired directly on pump_a's valve resolves to its port;
+        # the move is reached by that port alone (no redundant reservoir id,
+        # which the executor would ignore).
+        tab, svc = self._tab()
+        svc.pump_a_move_dir.return_value = 7
+        tab.move_vol.setText("60")
+        tab.move_pickup_res.setText("1")  # triggers auto-resolve -> port 7
+        self.assertEqual(tab.move_pickup_dir.currentData(), 7)
+        tab._on_move()
+        svc.manual_pump.assert_called_once_with(
+            "pump_a", vol=60.0, pickup_dir=7, dispense_dir="out"
+        )
+
+    def test_move_reservoir_on_mux_autoselects_in_and_routes(self):
+        # A reservoir reached through the multiplexer resolves to 'in', and is
+        # then routed via its id (pump_a stays on the input side).
+        tab, svc = self._tab()
+        svc.pump_a_move_dir.return_value = "in"
+        tab.move_vol.setText("60")
+        tab.move_pickup_res.setText("7")
+        self.assertEqual(tab.move_pickup_dir.currentData(), "in")
+        tab._on_move()
+        svc.manual_pump.assert_called_once_with(
+            "pump_a",
+            vol=60.0,
+            pickup_dir="in",
+            dispense_dir="out",
+            pickup_res=7,
+        )
 
     def test_move_includes_reservoirs(self):
         tab, svc = self._tab()
+        svc.pump_a_move_dir.return_value = "in"
         tab.move_pump.setCurrentText("pump_a")
         tab.move_vol.setText("80")
         tab.move_pickup_res.setText("5")
         tab.move_dispense_res.setText("7")
+        tab.move_pickup_dir.setCurrentIndex(tab.move_pickup_dir.findData("in"))
+        tab.move_dispense_dir.setCurrentIndex(
+            tab.move_dispense_dir.findData("in")
+        )
         tab._on_move()
         svc.manual_pump.assert_called_once_with(
             "pump_a",
