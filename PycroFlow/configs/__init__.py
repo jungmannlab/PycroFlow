@@ -471,7 +471,9 @@ def _warn_reservoir_wiring(hamilton, manifold):
                     "route is dropped, so the reservoir won't appear on that "
                     "valve.".format(rid, valve, sorted(valid, key=str))
                 )
-        route = frozenset(vp.items())
+        route = frozenset(
+            (k, tuple(v) if isinstance(v, list) else v) for k, v in vp.items()
+        )
         if route in seen_routes and seen_routes[route] != rid:
             logger.warning(
                 "setup wiring: reservoirs {} and {} share identical routing "
@@ -523,7 +525,10 @@ def assemble_hamilton_config(setup, fluid_settings=None):
     hamilton = _flatten_fluid_config(fluid)
     manifold = fluid.get("reservoirs", []) or []
     by_id = {entry["id"]: entry for entry in manifold}
-    _warn_reservoir_wiring(hamilton, manifold)
+    try:
+        _warn_reservoir_wiring(hamilton, manifold)
+    except Exception:  # advisory only — never block config assembly
+        pass
 
     # special_names: the setup's fixed hardware roles (flush buffer, water),
     # overridden by anything the design specifies.
