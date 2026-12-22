@@ -173,6 +173,9 @@ class ExchangeExperiment(BaseModel):
         allow_none=True,
         title="rounds",
         row_label="imager round {}",
+        # "Autofill: one per reservoir" uses the non-special subset, so
+        # buffers/air/water (assigned a special role) don't become rounds.
+        autofill_from="reservoir_names_nonspecial",
         tooltip="The imager reservoirs to cycle through — one wash + inject + "
         "acquisition round each, in this order.",
     )
@@ -478,6 +481,9 @@ class FluidSettings(BaseModel):
         default_factory=dict,
         display_value_first=True,
         value_choices_from="reservoir_ids",
+        # Publish the special reservoir ids so the imager-round autofill can
+        # skip reservoirs assigned a special role (buffers/air/water).
+        provides="special_reservoir_ids",
         columns=["Reservoir ID", "Special name"],
         tooltip="Reservoirs the procedures reference by a fixed role name "
         "(e.g. 'flushbuffer_a' for the wash/flush buffer used by fill/clean).",

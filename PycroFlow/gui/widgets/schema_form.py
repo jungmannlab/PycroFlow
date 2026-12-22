@@ -319,6 +319,7 @@ class _ListChoiceEditor(QGroupBox):
         allow_none=False,
         context=None,
         row_label=None,
+        autofill_key=None,
         parent=None,
     ):
         super().__init__(title, parent)
@@ -328,6 +329,11 @@ class _ListChoiceEditor(QGroupBox):
         self._static = static_options
         self._allow_none = allow_none
         self._ctx = context
+        # Context key whose options the Autofill button uses (may differ from
+        # the dropdown's choices — e.g. imager rounds autofill from reservoirs
+        # that are NOT assigned a special role). Falls back to the dropdown
+        # options when unset / empty.
+        self._autofill_key = autofill_key
         # Optional per-row label template, numbered 1..n (e.g.
         # 'imager round {}'); the labels renumber on add/remove.
         self._row_label = row_label
@@ -356,11 +362,16 @@ class _ListChoiceEditor(QGroupBox):
             self._add_item(v)
 
     def _autofill(self):
-        """Replace the rows with one per current choice option."""
+        """Replace the rows with one per autofill option (or choice option)."""
+        opts = None
+        if self._autofill_key and self._ctx is not None:
+            opts = self._ctx.get(self._autofill_key, [])
+        if not opts:
+            opts = self._options()
         for row, _, _ in list(self._items):
             row.setParent(None)
         self._items = []
-        for opt in self._options():
+        for opt in opts:
             if opt:
                 self._add_item(opt)
 
@@ -656,36 +667,40 @@ class _FixedKeyMappingEditor(QGroupBox):
                 pass
         self._name_widgets = {}  # id -> QLineEdit
         self._lay = QVBoxLayout(self)
-        # Collapsible: the reservoir manifold can be dozens of rows, so let the
-        # operator fold it away. A small toggle hides the grid container.
+        # Collapsible — matches the nested-block disclosure arrow in
+        # _ModelEditor: a left-side triangle, collapsed by default (the
+        # reservoir manifold can be dozens of rows).
         self._toggle = QToolButton()
-        self._toggle.setCheckable(True)
-        self._toggle.setChecked(True)
-        self._toggle.setArrowType(Qt.ArrowType.DownArrow)
-        self._toggle.setToolButtonStyle(
-            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
-        )
-        self._toggle.setText("Hide")
         self._toggle.setAutoRaise(True)
-        self._toggle.toggled.connect(self._on_toggle)
+        self._toggle.setCheckable(True)
+        self._toggle.setChecked(False)
+        self._toggle.setArrowType(Qt.ArrowType.RightArrow)
+        self._toggle.setToolTip("Collapse / expand this section.")
         header = QHBoxLayout()
-        header.addStretch()
+        header.setContentsMargins(0, 0, 0, 0)
         header.addWidget(self._toggle)
+        header.addStretch()
         self._lay.addLayout(header)
         self._content = QWidget()
         self._grid = QGridLayout(self._content)
         self._lay.addWidget(self._content)
+        self._content.setVisible(False)
+        self._toggle.toggled.connect(self._set_expanded)
         self._rebuild()
         if rows_from and hasattr(self._ctx, "subscribe"):
             # Rebuild rows when the setup (and thus its reservoir ids) changes.
             self._ctx.subscribe(rows_from, lambda _opts=None: self._rebuild())
+        if self._provides and hasattr(self._ctx, "subscribe"):
+            # Re-publish the non-special subset when the special roles change.
+            self._ctx.subscribe(
+                "special_reservoir_ids", lambda _opts=None: self._notify()
+            )
 
-    def _on_toggle(self, expanded):
-        self._content.setVisible(expanded)
+    def _set_expanded(self, expanded):
         self._toggle.setArrowType(
             Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
         )
-        self._toggle.setText("Hide" if expanded else "Show")
+        self._content.setVisible(expanded)
 
     def _available_ids(self):
         ctx_ids = []
@@ -727,9 +742,24 @@ class _FixedKeyMappingEditor(QGroupBox):
         self._notify()
 
     def _notify(self):
-        if self._provides and self._ctx is not None:
-            names = [w.text().strip() for w in self._name_widgets.values()]
-            self._ctx.set_options(self._provides, [n for n in names if n])
+        if not (self._provides and self._ctx is not None):
+            return
+        named = [
+            (rid, w.text().strip()) for rid, w in self._name_widgets.items()
+        ]
+        self._ctx.set_options(self._provides, [n for _, n in named if n])
+        # Also publish the subset whose reservoir is NOT assigned a special
+        # role, so imager-round autofill skips buffers/air/water.
+        special = set()
+        for sid in self._ctx.get("special_reservoir_ids", []) or []:
+            try:
+                special.add(_coerce_scalar(str(sid), self._key_ann))
+            except Exception:  # pragma: no cover - defensive
+                pass
+        self._ctx.set_options(
+            self._provides + "_nonspecial",
+            [n for rid, n in named if n and rid not in special],
+        )
 
     def get_value(self):
         out = {}
@@ -932,6 +962,7 @@ def _make_editor(ann, optional, value, label, meta, context):
                 allow_none=meta.get("allow_none", False),
                 context=context,
                 row_label=meta.get("row_label"),
+                autofill_key=meta.get("autofill_from"),
             )
         return _ListScalarEditor(item_ann, value)
     if _is_dict(ann):
