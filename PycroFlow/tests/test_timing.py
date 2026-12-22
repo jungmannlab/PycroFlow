@@ -7,6 +7,7 @@ import unittest
 import PycroFlow
 from PycroFlow.protocols import ProtocolBuilder
 from PycroFlow.protocols.timing import (
+    DEFAULT_INJECT_VELOCITY_FRACTION as _FRAC,
     estimate_entry_duration,
     estimate_durations,
     estimate_total_duration,
@@ -33,11 +34,12 @@ def _example_protocol():
 class TestEntryDuration(unittest.TestCase):
 
     def test_acquire_is_frames_times_exposure_plus_overhead(self):
-        # 1000 frames * (100 ms exposure + 90 ms readout) + 2 s arm/startup.
+        # 1000 frames * 100 ms exposure + 2 s arm/startup (streaming sCMOS
+        # readout overlaps the exposure, so the default frame overhead is 0).
         d = estimate_entry_duration(
             {"$type": "acquire", "frames": 1000, "t_exp": 100}
         )
-        self.assertAlmostEqual(d, 1000 * (0.1 + 0.09) + 2.0)
+        self.assertAlmostEqual(d, 1000 * 0.1 + 2.0)
 
     def test_acquire_overheads_are_overridable(self):
         # est_frame_overhead / est_acquire_setup tune the acquire model.
@@ -64,17 +66,27 @@ class TestEntryDuration(unittest.TestCase):
         )
 
     def test_inject_uses_volume_over_velocity_plus_overhead(self):
-        # 120 * 500 / 1000 = 60 s motion, plus the fixed inject overhead.
+        # 120 * 500 / (1000 * fraction) motion (the aspirate stroke is slower
+        # than the commanded dispense), plus the fixed inject overhead.
         d = estimate_entry_duration(
             {"$type": "inject", "volume": 500, "velocity": 1000}
         )
-        self.assertAlmostEqual(d, 60.0 + 3.45)
+        self.assertAlmostEqual(d, 120.0 * 500 / (1000 * _FRAC) + 3.45)
 
     def test_inject_falls_back_to_max_velocity(self):
         d = estimate_entry_duration(
             {"$type": "inject", "volume": 500}, {"max_velocity": 1000}
         )
-        self.assertAlmostEqual(d, 60.0 + 3.45)
+        self.assertAlmostEqual(d, 120.0 * 500 / (1000 * _FRAC) + 3.45)
+
+    def test_inject_effective_velocity_is_overridable(self):
+        # est_inject_velocity sets the effective µl/min directly, bypassing the
+        # fraction — a per-setup calibration knob (measured ~670 on Stardust).
+        d = estimate_entry_duration(
+            {"$type": "inject", "volume": 500, "velocity": 1000},
+            {"est_inject_velocity": 500},
+        )
+        self.assertAlmostEqual(d, 120.0 * 500 / 500 + 3.45)
 
     def test_inject_overhead_dominates_small_volumes(self):
         # A 1 µl inject is almost all fixed overhead (the log's 1 µl injects
@@ -82,16 +94,18 @@ class TestEntryDuration(unittest.TestCase):
         d = estimate_entry_duration(
             {"$type": "inject", "volume": 1, "velocity": 10000}
         )
-        self.assertAlmostEqual(d, 120.0 / 10000 + 3.45)
+        self.assertAlmostEqual(d, 120.0 / (10000 * _FRAC) + 3.45)
 
     def test_inject_overhead_is_overridable(self):
         d = estimate_entry_duration(
             {"$type": "inject", "volume": 500, "velocity": 1000},
             {"est_inject_overhead": 0.0},
         )
-        self.assertAlmostEqual(d, 60.0)
+        self.assertAlmostEqual(d, 120.0 * 500 / (1000 * _FRAC))
 
     def test_pump_out_adds_its_own_overhead(self):
+        # pump_out is pure dispense at the commanded velocity (no aspirate
+        # stroke), so it is NOT scaled by the inject velocity fraction.
         d = estimate_entry_duration(
             {"$type": "pump_out", "volume": 1, "velocity": 10000}
         )
@@ -99,18 +113,18 @@ class TestEntryDuration(unittest.TestCase):
 
     def test_air_chase_uses_nominal_volume_plus_overhead(self):
         # air_chase carries no volume: the run-level estimate uses the nominal
-        # (400 µl) at the fallback velocity + the inject overhead.
+        # (400 µl) at the reduced inject velocity + the inject overhead.
         d = estimate_entry_duration(
             {"$type": "air_chase"}, {"max_velocity": 1000}
         )
-        self.assertAlmostEqual(d, 120.0 * 400.0 / 1000 + 3.45)
+        self.assertAlmostEqual(d, 120.0 * 400.0 / (1000 * _FRAC) + 3.45)
 
     def test_air_chase_nominal_volume_is_overridable(self):
         d = estimate_entry_duration(
             {"$type": "air_chase"},
             {"max_velocity": 1000, "est_air_chase_volume": 100},
         )
-        self.assertAlmostEqual(d, 120.0 * 100.0 / 1000 + 3.45)
+        self.assertAlmostEqual(d, 120.0 * 100.0 / (1000 * _FRAC) + 3.45)
 
     def test_air_chase_without_velocity_is_zero(self):
         self.assertEqual(estimate_entry_duration({"$type": "air_chase"}), 0.0)
@@ -120,7 +134,8 @@ class TestEntryDuration(unittest.TestCase):
             {"$type": "inject", "volume": 500, "velocity": 1000, "delay": 5},
             {"inject_in_to_out_delay": 3, "inject_out_to_in_delay": 2},
         )
-        self.assertAlmostEqual(d, 60.0 + 3 + 2 + 2 * 5 + 3.45)
+        motion = 120.0 * 500 / (1000 * _FRAC)
+        self.assertAlmostEqual(d, motion + 3 + 2 + 2 * 5 + 3.45)
 
     def test_coordination_and_instant_steps_are_zero(self):
         for entry in (
