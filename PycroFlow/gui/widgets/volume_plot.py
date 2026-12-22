@@ -8,12 +8,16 @@ the existing :class:`PycroFlow.gui.widgets.sparkline.DriftPlot`.
 
 Call :meth:`set_series` with one or more ``{name, color, values}`` series (the
 ``values`` are the cumulative volume after each step, x = step index) plus an
-optional ``threshold`` (e.g. the sample capacity) drawn as a dashed line.
+optional ``threshold`` (e.g. the sample capacity) drawn as a dashed line and the
+imager-round boundaries (major x-axis ticks; steps are minor ticks). Hovering
+shows the step and every series' value at that step.
 """
 
 from PyQt6.QtCore import QPointF
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtWidgets import QToolTip, QWidget
+
+from PycroFlow.protocols.timing import format_volume
 
 #: A readable categorical palette for reservoir series on the dark background.
 PALETTE = [
@@ -38,16 +42,26 @@ class VolumePlot(QWidget):
         self._series = []  # [{'name': str, 'color': str, 'values': [float]}]
         self._threshold = None
         self._threshold_label = ""
+        self._rounds = []  # [(step_index, 'R1'), ...] major x-axis ticks
         self._placeholder = (
             "No protocol loaded — translate a design to preview."
         )
-        self.setMinimumHeight(130)
+        self._hover = None  # step index under the cursor, or None
+        self._geom = None  # (left, plot_w, top, plot_h, nspan) from last paint
+        self.setMinimumHeight(140)
         self.setMinimumWidth(240)
+        self.setMouseTracking(True)
         f = QFont()
         f.setPointSize(7)
         self._font = f
 
-    def set_series(self, series, threshold=None, threshold_label=""):
+    def set_series(
+        self,
+        series,
+        threshold=None,
+        threshold_label="",
+        round_boundaries=None,
+    ):
         """Replace the plotted series.
 
         Parameters
@@ -58,16 +72,60 @@ class VolumePlot(QWidget):
             A horizontal reference line (e.g. the sample capacity), µl.
         threshold_label : str
             Short label drawn next to the threshold line.
+        round_boundaries : list of (int, str) or None
+            ``(step_index, label)`` per imager round — drawn as labelled major
+            x-axis ticks (steps are the minor ticks).
         """
         self._series = [s for s in (series or []) if s.get("values")]
         self._threshold = threshold
         self._threshold_label = threshold_label or ""
+        self._rounds = list(round_boundaries or [])
+        self._hover = None
         self.update()
 
     def clear(self):
         self._series = []
         self._threshold = None
+        self._rounds = []
+        self._hover = None
         self.update()
+
+    def _n_steps(self):
+        return max((len(s["values"]) - 1 for s in self._series), default=0)
+
+    def _index_at(self, x):
+        """Nearest step index for a widget x-coordinate, or None."""
+        if self._geom is None or not self._series:
+            return None
+        left, plot_w, _top, _plot_h, nspan = self._geom
+        frac = (x - left) / plot_w if plot_w else 0.0
+        idx = int(round(frac * nspan))
+        return max(0, min(self._n_steps(), idx))
+
+    def mouseMoveEvent(self, event):  # noqa: N802 - Qt override
+        idx = self._index_at(event.position().x())
+        if idx != self._hover:
+            self._hover = idx
+            self.update()
+        if idx is not None:
+            parts = ["step {}".format(idx)]
+            label = dict(self._rounds).get(idx)
+            if label:
+                parts[0] += " · {}".format(label)
+            for s in self._series:
+                vals = s["values"]
+                if idx < len(vals):
+                    parts.append(
+                        "{}: {}".format(s["name"], format_volume(vals[idx]))
+                    )
+            QToolTip.showText(
+                event.globalPosition().toPoint(), "\n".join(parts), self
+            )
+
+    def leaveEvent(self, event):  # noqa: N802 - Qt override
+        if self._hover is not None:
+            self._hover = None
+            self.update()
 
     def _bounds(self):
         """(n_steps, vmax) across every series value and the threshold."""
@@ -127,7 +185,7 @@ class VolumePlot(QWidget):
         legend_h = legend_y + 6.0
 
         left = 48.0  # y labels
-        bottom = 14.0  # x label
+        bottom = 22.0  # minor/major ticks + round labels
         top = legend_h
         right = 8.0
         plot_w = max(1.0, w - left - right)
@@ -138,6 +196,8 @@ class VolumePlot(QWidget):
             vmax = 1.0
         vmax *= 1.08  # headroom
         nspan = max(1, n)
+        # Remember geometry so mouse-x maps to a step index for hover.
+        self._geom = (left, plot_w, top, plot_h, nspan)
 
         def _pt(i, v):
             x = left + plot_w * (i / nspan)
@@ -179,10 +239,41 @@ class VolumePlot(QWidget):
                 painter.drawLine(prev, cur)
                 prev = cur
 
-        # x-axis labels: first / last step index.
-        painter.setPen(QPen(QColor("#6a6f7a"), 1))
-        painter.drawText(int(left), int(h - 2), "step 0")
-        painter.drawText(int(w - right - 46), int(h - 2), "step {}".format(n))
+        # x-axis: minor ticks per step, major ticks + labels per imager round.
+        baseline = top + plot_h
+        if nspan <= 80:  # skip minor ticks when too dense to read
+            painter.setPen(QPen(QColor("#3a3d45"), 1))
+            for i in range(n + 1):
+                x = _pt(i, 0).x()
+                painter.drawLine(
+                    int(x), int(baseline), int(x), int(baseline + 3)
+                )
+        for idx, label in self._rounds:
+            if idx < 0 or idx > n:
+                continue
+            x = _pt(idx, 0).x()
+            painter.setPen(QPen(QColor("#33373f"), 1))  # faint round guide
+            painter.drawLine(int(x), int(top), int(x), int(baseline))
+            painter.setPen(QPen(QColor("#d4af5a"), 1))  # major tick + label
+            painter.drawLine(int(x), int(baseline), int(x), int(baseline + 7))
+            painter.drawText(int(x) - 7, int(baseline + 17), label)
+
+        # Hover: dashed cursor + a dot on each series at the hovered step.
+        if self._hover is not None and 0 <= self._hover <= n:
+            hx = _pt(self._hover, 0).x()
+            pen = QPen(QColor("#9aa0ac"), 1)
+            pen.setStyle(pen.style().DashLine)
+            painter.setPen(pen)
+            painter.drawLine(int(hx), int(top), int(hx), int(baseline))
+            for s in self._series:
+                vals = s["values"]
+                if self._hover < len(vals):
+                    color = QColor(s.get("color", "#d4af5a"))
+                    painter.setBrush(color)
+                    painter.setPen(QPen(color, 1))
+                    painter.drawEllipse(
+                        _pt(self._hover, vals[self._hover]), 2.6, 2.6
+                    )
 
 
 def _fmt(microliters):

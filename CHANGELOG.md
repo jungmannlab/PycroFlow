@@ -20,9 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   separate, more prominent chart below it for the sample chamber with its
   capacity drawn as a dashed line — so the overflow-prone sample curve is never
   buried under the reservoir lines. Refreshes on translate and whenever the tab
-  is shown; a header line flags the peak sample volume and any overflow.
-  Dependency-free (`QPainter`, no matplotlib), consistent with the Imaging
-  tab's drift plot.
+  is shown; a header line flags the peak sample volume and any overflow. The
+  x-axis shows imager rounds as labelled major ticks and steps as minor ticks,
+  and hovering reads out the step (and round) plus every series' value at that
+  step. Dependency-free (`QPainter`, no matplotlib), consistent with the
+  Imaging tab's drift plot.
 - **Sample-overflow safety check.** The Experiment Design's fluid settings gain
   a `sample_capacity` (max volume the sample chamber holds) and a
   `sample_initial_volume`. When a capacity is set, translating the design now

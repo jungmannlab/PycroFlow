@@ -37,7 +37,14 @@ The entry's own ``extractionfactor`` wins when it sets one; otherwise the fluid
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
+
+#: Matches the imager-round token the builder puts in fluid signal values
+#: (``'done flushing img-2'`` → round 2). ``img-dark-N`` dark-frame signals do
+#: NOT match (``img-`` is followed by ``dark``, not a digit), so they are
+#: excluded from the round markers.
+_ROUND_TOKEN_RE = re.compile(r"img-(\d+)\b")
 
 
 @dataclass
@@ -185,3 +192,42 @@ def simulate_volumes(
         for rid, series in trace.reservoirs.items():
             series.append(drawn.get(rid, 0.0))
     return trace
+
+
+def round_boundaries(protocol):
+    """Fluid-step indices that start each imager round, for x-axis major ticks.
+
+    Reads the imager-round token (``img-<N>``) the builder embeds in fluid
+    signal values and returns the first fluid-step index that references each
+    round. Dark-frame rounds (``img-dark-<N>``) are ignored. Designs that use no
+    such tokens (e.g. non-Exchange) yield an empty list.
+
+    Parameters
+    ----------
+    protocol : dict
+        A compiled Run Sequence protocol.
+
+    Returns
+    -------
+    list of (int, str)
+        ``(step_index, label)`` per round in round order, label ``'R<n>'``
+        (1-based). Empty when no round tokens are present.
+    """
+    fluid = (protocol or {}).get("fluid")
+    if not isinstance(fluid, dict):
+        return []
+    first_index = {}
+    for i, entry in enumerate(fluid.get("protocol_entries") or []):
+        if not isinstance(entry, dict):
+            continue
+        value = entry.get("value")
+        if not isinstance(value, str):
+            continue
+        match = _ROUND_TOKEN_RE.search(value)
+        if match:
+            rnd = int(match.group(1))
+            first_index.setdefault(rnd, i)
+    return [
+        (first_index[rnd], "R{}".format(rnd + 1))
+        for rnd in sorted(first_index)
+    ]
