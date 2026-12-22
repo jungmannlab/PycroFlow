@@ -1710,6 +1710,63 @@ class SystemService:
             )
         pump.set_valve(pos)
 
+    def pump_a_move_dir(self, reservoir_id):
+        """Resolve pump_a's valve direction to reach a reservoir in a move.
+
+        A manual Pump move draws/pushes through a pump_a valve position. The
+        routing is known from the setup, so a reservoir's position resolves to:
+
+        * an **int port** when it taps pump_a's own distribution valve directly
+          (its ``valve_pos`` names only pump_a's address) — pump_a's valve goes
+          straight to that port;
+        * ``'in'`` when it is reached **through a multiplexer** (its
+          ``valve_pos`` also names a mux valve) — pump_a stays on its input
+          side and the multiplexer does the routing;
+        * ``'in'`` / ``'out'`` verbatim when the setup already gives pump_a's
+          position symbolically (a plain Y-valve pump).
+
+        Returns ``None`` when no setup is loaded, the reservoir is not wired, or
+        pump_a has no address — the caller then leaves the direction untouched.
+
+        Parameters
+        ----------
+        reservoir_id : int
+            The reservoir to resolve.
+
+        Returns
+        -------
+        int or str or None
+            The pump_a direction (``1``–``8`` / ``'in'`` / ``'out'``), or None.
+        """
+        if self._setup is None:
+            return None
+        fluid = self._setup.get("fluid") or {}
+        pumps = fluid.get("pumps") or {}
+        pa_addr = (pumps.get("pump_a") or {}).get("address")
+        if pa_addr is None:
+            return None
+        mux_addrs = self._multiplexer_addresses(fluid)
+        from PycroFlow.configs import setup_reservoirs
+
+        for entry in setup_reservoirs(self._setup):
+            if not isinstance(entry, dict) or entry.get("id") != reservoir_id:
+                continue
+            vp = entry.get("valve_pos")
+            if not isinstance(vp, dict):
+                return None
+            # Reached through a multiplexer -> pump_a stays on its input side.
+            if any(a in mux_addrs for a in vp):
+                return "in"
+            port = vp.get(pa_addr)
+            if isinstance(port, bool):
+                return None
+            if isinstance(port, int):
+                return port
+            if port in ("in", "out"):
+                return port
+            return None
+        return None
+
     def full_fluid_move(
         self,
         reservoir_id: int,

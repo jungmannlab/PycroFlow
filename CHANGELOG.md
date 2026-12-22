@@ -16,13 +16,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `valve_type`'s port count (`setValveType`, e.g. `8-5` → 8-port) for
   distribution valves. Plain Y / single valves are untouched, so existing rigs
   are unchanged.
-- **Pump move: a chosen reservoir now locks its direction to "in".** In the
-  Fluid tab's "Pump move", picking a pickup/dispense reservoir still left a
-  separate in/out "dir" selector — and the executor silently ignores a
-  reservoir whose dir is left at "out" (a reservoir is only reachable through
-  the input side). Entering a reservoir id now forces that side's dir to "in"
-  and disables the control; clearing the field frees it again for a plain
-  in/out move.
+- **Pump move understands distribution-valve ports.** In the Fluid tab's "Pump
+  move", the pickup/dispense direction only offered `in`/`out` (the Y-valve
+  sides), so there was no way to draw from / push to a specific port of an
+  8-port pump. Each direction now also offers ports **1–8** (like the
+  single-stroke control). And because the routing is known from the setup,
+  picking a **reservoir** auto-fills its pump_a direction: the reservoir's own
+  port when it is wired directly on pump_a's valve, or `in` when it is reached
+  through the multiplexer (a direct-tap reservoir is then driven by that port
+  alone, with no redundant routing). The selector stays editable, so a raw
+  port / `in` / `out` can still be chosen.
 
 ### Added
 
