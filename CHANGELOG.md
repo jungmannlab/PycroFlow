@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `valve_type`'s port count (`setValveType`, e.g. `8-5` → 8-port) for
   distribution valves. Plain Y / single valves are untouched, so existing rigs
   are unchanged.
+- **Pump move: a chosen reservoir now locks its direction to "in".** In the
+  Fluid tab's "Pump move", picking a pickup/dispense reservoir still left a
+  separate in/out "dir" selector — and the executor silently ignores a
+  reservoir whose dir is left at "out" (a reservoir is only reachable through
+  the input side). Entering a reservoir id now forces that side's dir to "in"
+  and disables the control; clearing the field frees it again for a plain
+  in/out move.
 
 ### Added
 
