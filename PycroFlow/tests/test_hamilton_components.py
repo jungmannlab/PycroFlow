@@ -112,6 +112,40 @@ class HamiltonDeviceTest(unittest.TestCase):
         pump = self._pump()
         self.assertIn("`", pump.get_status())
 
+    def test_distribution_valve_sets_valve_type_at_init(self):
+        # An 8-port distribution valve ('8-5' -> type 6) must configure the
+        # PSD's port count at init (h2100<type>), else ports beyond the firmware
+        # default silently don't move.
+        before = len(self.fake.command_log)
+        Pump(
+            "2",
+            "500u",
+            instrument_type="4",
+            valve_type="8-5",
+            output_pos=8,
+            input_pos=1,
+            pause_flag=self.flag,
+            abort_flag=self.flag,
+        )
+        sent = [msg for _, msg in self.fake.command_log[before:]]
+        self.assertTrue(
+            any("h21006" in msg for msg in sent),
+            "8-port valve did not set valve type 6 at init: {}".format(sent),
+        )
+
+    def test_y_valve_does_not_set_valve_type(self):
+        # A plain Y valve keeps the untouched init path (no h2100 set-valve-type)
+        # so existing Y-valve rigs are unchanged.
+        before = len(self.fake.command_log)
+        self._pump()  # valve_type='Y'
+        sent = [msg for _, msg in self.fake.command_log[before:]]
+        self.assertFalse(
+            any("h2100" in msg for msg in sent),
+            "Y valve unexpectedly sent a set-valve-type command: {}".format(
+                sent
+            ),
+        )
+
     def test_stop_current_move_is_safe(self):
         pump = self._pump()
         pump.stop_current_move()  # sends terminate; emulator acks
