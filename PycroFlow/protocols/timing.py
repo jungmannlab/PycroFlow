@@ -46,14 +46,27 @@ STEP_TIMING_TAG = "STEP_TIMING"
 #: switching (~24 ``SET:Valve`` commands), the Hamilton pump-valve rotations,
 #: and the extraction pump driven in parallel. Override: ``est_inject_overhead``.
 DEFAULT_INJECT_OVERHEAD_S = 3.45
+#: Effective injection velocity as a fraction of the commanded ``max_velocity``.
+#: A syringe inject aspirates *then* dispenses, and on the Hamilton PSD pumps
+#: the aspiration stroke runs ~half the dispense speed, so the blended rate is
+#: below the commanded velocity — the motion term ``120 * vol / velocity`` (two
+#: equal-speed strokes) otherwise underestimates injects badly, growing to
+#: ~45 % short at 3 ml. Measured 0.67 from rig STEP_TIMING logs (R²=0.999, same
+#: Hamilton PSD pumps on the ibidi and MVP rigs). ``pump_out`` is pure dispense
+#: and keeps the full commanded velocity. Override per setup with an absolute
+#: µl/min via ``est_inject_velocity``.
+DEFAULT_INJECT_VELOCITY_FRACTION = 0.67
 #: Fixed cost of a standalone ``pump_out``. Override: ``est_pumpout_overhead``.
 DEFAULT_PUMPOUT_OVERHEAD_S = 1.6
 #: Per-acquisition arm/ZMQ/PFS startup before frames stream.
 #: Override: ``est_acquire_setup``.
 DEFAULT_ACQUIRE_SETUP_S = 2.0
-#: Camera readout/transfer per frame *beyond* the exposure time.
-#: Override: ``est_frame_overhead``.
-DEFAULT_FRAME_OVERHEAD_S = 0.09
+#: Camera readout/transfer per frame *beyond* the exposure time. On a streaming
+#: sCMOS the readout overlaps the exposure, so at PAINT exposures (≥100 ms) it
+#: adds ~0 — measured ~0 from rig logs, where a 40k-frame movie takes essentially
+#: ``frames * t_exp`` (the old 0.09 inflated that estimate ~1.9×). Override
+#: ``est_frame_overhead`` for a camera whose readout exceeds the exposure.
+DEFAULT_FRAME_OVERHEAD_S = 0.0
 #: Nominal air-chase volume (µl) for the OVERALL duration estimate only. An
 #: ``air_chase`` entry carries no volume — the real value is the pump-to-needle
 #: tubing dead-volume, which only the fluid system (with the setup's tubing)
@@ -70,6 +83,20 @@ def _param(parameters, key, default):
         return float(val) if val is not None else float(default)
     except (TypeError, ValueError):
         return float(default)
+
+
+def _inject_velocity(parameters, commanded):
+    """Effective velocity (µl/min) for an inject/air-chase motion estimate.
+
+    The commanded ``max_velocity`` is the dispense speed; the aspiration stroke
+    is slower, so the blended rate is lower (see
+    :data:`DEFAULT_INJECT_VELOCITY_FRACTION`). An absolute ``est_inject_velocity``
+    override wins; otherwise the commanded velocity is scaled by the fraction.
+    """
+    override = _param(parameters, "est_inject_velocity", 0.0)
+    if override > 0:
+        return override
+    return float(commanded) * DEFAULT_INJECT_VELOCITY_FRACTION
 
 
 def estimate_entry_duration(entry, parameters=None, positions=1):
@@ -124,6 +151,10 @@ def estimate_entry_duration(entry, parameters=None, positions=1):
         if not vol or not velocity:
             return 0.0
         # Pick the volume up and dispense it: ~2 * volume / velocity minutes.
+        # An inject aspirates at a reduced rate (see _inject_velocity); a
+        # standalone pump_out is pure dispense at the commanded velocity.
+        if type_ == "inject":
+            velocity = _inject_velocity(parameters, velocity)
         seconds = 120.0 * float(vol) / float(velocity)
         if type_ == "inject":
             seconds += parameters.get("inject_in_to_out_delay", 0) or 0
@@ -144,7 +175,9 @@ def estimate_entry_duration(entry, parameters=None, positions=1):
         vol = _param(
             parameters, "est_air_chase_volume", DEFAULT_AIR_CHASE_VOLUME_UL
         )
-        seconds = 120.0 * float(vol) / float(velocity)
+        # An air chase is an injection move (aspirate air, dispense it), so it
+        # runs at the same reduced effective velocity as a reagent inject.
+        seconds = 120.0 * float(vol) / _inject_velocity(parameters, velocity)
         seconds += _param(
             parameters, "est_inject_overhead", DEFAULT_INJECT_OVERHEAD_S
         )

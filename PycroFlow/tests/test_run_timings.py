@@ -355,8 +355,16 @@ class TestStepTimingEmission(unittest.TestCase):
         self.assertEqual(record["step"], 3)  # 1-based for humans
         self.assertEqual(record["type"], "inject")
         self.assertEqual(record["actual_s"], 42.5)
-        # 120 * 500 / 1000 motion + the fixed inject overhead (3.45 s).
-        self.assertEqual(record["estimate_s"], 63.45)
+        # 120 * 500 / (1000 * fraction) motion (reduced-velocity aspirate) plus
+        # the fixed inject overhead (3.45 s), rounded to 3 dp as logged.
+        from PycroFlow.protocols.timing import (
+            DEFAULT_INJECT_VELOCITY_FRACTION as frac,
+        )
+
+        self.assertEqual(
+            record["estimate_s"],
+            round(120 * 500 / (1000 * frac) + 3.45, 3),
+        )
         self.assertEqual(record["volume"], 500)
 
     def test_timing_failure_never_breaks_a_run(self):

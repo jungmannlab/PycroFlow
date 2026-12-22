@@ -57,6 +57,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Recalibrated the fluid-inject and imaging-acquire duration estimates from
+  rig run logs.** Injects were underestimated by up to ~45 % at large volumes
+  (a 3 ml inject estimated at ~6.5 min actually took ~9.4 min), making the
+  syringe-barrel progress animation trail the real pump; the motion term assumed
+  the aspirate stroke ran at the commanded dispense velocity, but on the Hamilton
+  PSD pumps it is ~half that. The inject/air-chase estimate now uses an effective
+  velocity of `0.67 × max_velocity` (`DEFAULT_INJECT_VELOCITY_FRACTION`;
+  measured R²=0.999 across three runs, 50 µl–2.95 ml), overridable per setup with
+  an absolute `est_inject_velocity` (µl/min); `pump_out` is pure dispense and
+  keeps the full velocity. Separately, the per-frame acquire overhead default
+  dropped from 0.09 s to 0 (`DEFAULT_FRAME_OVERHEAD_S`): a streaming sCMOS
+  overlaps readout with the exposure, so a 40k-frame movie takes essentially
+  `frames × t_exp` — the old value inflated long-movie ETAs ~1.9× (7602 s vs the
+  real ~4010 s). Estimate-only; no effect on acquisition or pump commands.
 - **Setup-wiring sanity check.** Assembling a fluid config now logs loud
   warnings when a reservoir's `valve_pos` references a valve address that isn't
   wired (the route is otherwise silently dropped, so that valve shows no
