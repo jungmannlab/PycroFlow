@@ -26,6 +26,27 @@ def _as_wavelength(value):
         return value
 
 
+def _check_pump_valve_pos(pos):
+    """Return a validated pump valve position: ``'in'``, ``'out'`` or 1–8.
+
+    A distribution-valve head addresses ports by integer; a numeric string
+    (e.g. a GUI dropdown's label) is accepted and coerced. Anything else
+    raises ``ValueError`` before the command reaches the pump.
+    """
+    if pos in ("in", "out"):
+        return pos
+    try:
+        n = int(pos)
+    except (TypeError, ValueError):
+        n = None
+    if n is not None and 1 <= n <= 8:
+        return n
+    raise ValueError(
+        "pump valve position must be 'in', 'out' or an integer 1–8, "
+        "not {!r}".format(pos)
+    )
+
+
 def _load_yaml_or_dict(config):
     """Return ``config`` as a dict: load YAML if a path, else pass through.
 
@@ -1593,7 +1614,7 @@ class SystemService:
         pump_name: str,
         vol: float,
         action: str = "pickup",
-        port: str = "in",
+        port: str | int = "in",
         velocity=None,
     ) -> None:
         """Run one syringe movement on a named pump — draw OR expel.
@@ -1614,8 +1635,11 @@ class SystemService:
             capacity — one stroke is never split into multiple syringe fills.
         action : str, default: ``'pickup'``
             ``'pickup'`` aspirates into the syringe; ``'dispense'`` expels.
-        port : str, default: ``'in'``
-            Which syringe valve side to move through (``'in'`` / ``'out'``).
+        port : str or int, default: ``'in'``
+            Which syringe valve position to move through. ``'in'`` / ``'out'``
+            resolve through the pump's ``input_pos`` / ``output_pos`` config
+            (the only choice on a 2-port Y valve); an integer ``1``–``8``
+            addresses a distribution valve's port directly.
         velocity : float, optional
             Flow velocity (µl/min). Defaults to the pump's own default.
 
@@ -1624,8 +1648,8 @@ class SystemService:
         KeyError
             No pump of that name exists on the fluid system.
         ValueError
-            ``action`` is not ``'pickup'``/``'dispense'`` or ``vol`` exceeds
-            the syringe capacity.
+            ``action`` is not ``'pickup'``/``'dispense'``, ``port`` is not a
+            valid valve position, or ``vol`` exceeds the syringe capacity.
         """
         self._require("fluid_system")
         if action not in ("pickup", "dispense"):
@@ -1634,6 +1658,7 @@ class SystemService:
                     action
                 )
             )
+        port = _check_pump_valve_pos(port)
         pump = getattr(self.fluid_system, pump_name, None)
         if pump is None:
             raise KeyError(
@@ -1652,6 +1677,38 @@ class SystemService:
             move(vol, waitForPump=True)
         else:
             move(vol, velocity, waitForPump=True)
+
+    def set_pump_valve(self, pump_name: str, pos: str | int) -> None:
+        """Move a pump's integrated valve to a position — no liquid moved.
+
+        Pumps on a distribution-valve head (e.g. an 8-port valve) have more
+        than the ``in`` / ``out`` of a 2-port Y valve. This drives the valve
+        on its own so each port can be reached and verified without a stroke.
+
+        Parameters
+        ----------
+        pump_name : str
+            ``'pump_a'`` or ``'pump_out'``.
+        pos : str or int
+            ``'in'`` / ``'out'`` (resolved through the pump's
+            ``input_pos`` / ``output_pos`` config), or an integer ``1``–``8``
+            addressing a distribution valve's port directly.
+
+        Raises
+        ------
+        KeyError
+            No pump of that name exists on the fluid system.
+        ValueError
+            ``pos`` is not a valid valve position.
+        """
+        self._require("fluid_system")
+        pos = _check_pump_valve_pos(pos)
+        pump = getattr(self.fluid_system, pump_name, None)
+        if pump is None:
+            raise KeyError(
+                "no such pump on fluid_system: {!r}".format(pump_name)
+            )
+        pump.set_valve(pos)
 
     def full_fluid_move(
         self,

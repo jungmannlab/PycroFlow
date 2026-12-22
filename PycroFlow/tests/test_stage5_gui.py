@@ -2927,6 +2927,33 @@ class TestFluidTab(unittest.TestCase):
             "pump_out", vol=50.0, action="pickup", port="in"
         )
 
+    def test_stroke_numeric_port_passes_position(self):
+        # A distribution-valve pump: the Port dropdown offers 1–8, whose int
+        # data flows through as the valve position (not the "in"/"out" label).
+        tab, svc = self._tab()
+        tab.stroke_pump.setCurrentText("pump_a")
+        tab.stroke_vol.setText("100")
+        tab.stroke_action.setCurrentIndex(tab.stroke_action.findData("pickup"))
+        tab.stroke_port.setCurrentIndex(tab.stroke_port.findData(4))
+        tab._on_stroke()
+        svc.single_stroke.assert_called_once_with(
+            "pump_a", vol=100.0, action="pickup", port=4
+        )
+
+    def test_move_pump_valve_calls_service(self):
+        tab, svc = self._tab()
+        tab.pump_valve_pump.setCurrentText("pump_a")
+        tab.pump_valve_pos.setCurrentIndex(tab.pump_valve_pos.findData(6))
+        tab._on_move_pump_valve()
+        svc.set_pump_valve.assert_called_once_with("pump_a", 6)
+
+    def test_move_pump_valve_in_out_passes_string(self):
+        tab, svc = self._tab()
+        tab.pump_valve_pump.setCurrentText("pump_out")
+        tab.pump_valve_pos.setCurrentIndex(tab.pump_valve_pos.findData("out"))
+        tab._on_move_pump_valve()
+        svc.set_pump_valve.assert_called_once_with("pump_out", "out")
+
     def test_move_includes_reservoirs(self):
         tab, svc = self._tab()
         tab.move_pump.setCurrentText("pump_a")
