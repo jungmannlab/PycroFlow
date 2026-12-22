@@ -2945,14 +2945,26 @@ class TestFluidTab(unittest.TestCase):
         tab.pump_valve_pump.setCurrentText("pump_a")
         tab.pump_valve_pos.setCurrentIndex(tab.pump_valve_pos.findData(6))
         tab._on_move_pump_valve()
-        svc.set_pump_valve.assert_called_once_with("pump_a", 6)
+        svc.set_pump_valve.assert_called_once_with(
+            "pump_a", 6, direction="shortest"
+        )
 
     def test_move_pump_valve_in_out_passes_string(self):
         tab, svc = self._tab()
         tab.pump_valve_pump.setCurrentText("pump_out")
         tab.pump_valve_pos.setCurrentIndex(tab.pump_valve_pos.findData("out"))
         tab._on_move_pump_valve()
-        svc.set_pump_valve.assert_called_once_with("pump_out", "out")
+        svc.set_pump_valve.assert_called_once_with(
+            "pump_out", "out", direction="shortest"
+        )
+
+    def test_move_pump_valve_forced_direction(self):
+        tab, svc = self._tab()
+        tab.pump_valve_pump.setCurrentText("pump_a")
+        tab.pump_valve_pos.setCurrentIndex(tab.pump_valve_pos.findData(7))
+        tab.pump_valve_dir.setCurrentIndex(tab.pump_valve_dir.findData("cw"))
+        tab._on_move_pump_valve()
+        svc.set_pump_valve.assert_called_once_with("pump_a", 7, direction="cw")
 
     def test_move_dir_numeric_ports_pass_through(self):
         # On a distribution-valve pump, Pump move can draw from / push to a

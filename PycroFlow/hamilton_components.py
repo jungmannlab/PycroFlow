@@ -870,7 +870,7 @@ class Pump:
             waitForPump=False,
         )
 
-    def set_valve(self, pos, move_now=True):
+    def set_valve(self, pos, move_now=True, direction="shortest"):
         """Set the valve position of the PSD.
 
         Parameters
@@ -879,6 +879,13 @@ class Pump:
             One of ``'in'`` or ``'out'``, or other valve positions.
         move_now : bool
             Whether to execute the command now or later.
+        direction : {'shortest', 'cw', 'ccw'}
+            Rotation direction for a numbered-port move (distribution valve):
+            ``'shortest'`` picks the shorter arc (the default), ``'cw'`` /
+            ``'ccw'`` force clockwise / counter-clockwise. Useful when the
+            shortest arc crosses a port the valve can't rotate through, so a
+            far port only reaches the long way round. Ignored for the ``'in'`` /
+            ``'out'`` sides of a Y valve.
 
         Returns
         -------
@@ -926,6 +933,10 @@ class Pump:
             cmd = self.psd.command.moveValveToInputPosition()
         elif pos == "out":
             cmd = self.psd.command.moveValveToOutputPosition()
+        elif direction == "cw":
+            cmd = self.psd.command.moveValveClockwiseDirection(pos)
+        elif direction == "ccw":
+            cmd = self.psd.command.moveValveCounterclockwiseDirection(pos)
         else:
             cmd = self.psd.command.moveValveInShortestDirection(pos)
 
@@ -990,6 +1001,26 @@ class Pump:
         response = ham.communication.sendCommand(
             self.psd.asciiAddress,
             self.psd.command.valveTypeQuery(),
+            waitForPump=True,
+        )
+        return self.decode_response(response)
+
+    def get_valve_position(self):
+        """Query the valve's current numerical position from the firmware.
+
+        Returns what the hardware *reports* its valve is at — distinct from the
+        in-process ``valve_pos`` (the last commanded position). A command that
+        the valve ignored (e.g. a port it can't rotate to) shows up as a
+        reported position that differs from the one just sent.
+
+        Returns
+        -------
+        str
+            The reported valve position.
+        """
+        response = ham.communication.sendCommand(
+            self.psd.asciiAddress,
+            self.psd.command.valveNumericalPositionQuery(),
             waitForPump=True,
         )
         return self.decode_response(response)

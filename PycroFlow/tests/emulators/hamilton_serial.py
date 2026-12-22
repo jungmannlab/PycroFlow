@@ -92,6 +92,9 @@ class EmulatedHamiltonDevice:
             data = STATUS_READY + str(self.resolution_mode)
         elif message.startswith("?21000"):  # valve-type query
             data = STATUS_READY + str(self.valve_type)
+        elif message.startswith("?24000"):  # valve numerical-position query
+            pos = self.valve_pos if self.valve_pos is not None else 0
+            data = STATUS_READY + str(pos)
         elif message.startswith("?"):  # other queries: benign ready + 0
             data = STATUS_READY + "0"
         elif message.startswith("Q"):  # pump/valve status query (incl. 'QR')

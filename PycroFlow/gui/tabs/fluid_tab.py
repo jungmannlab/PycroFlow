@@ -732,14 +732,29 @@ class FluidTab(QWidget):
             "2-port Y valve, resolved via the pump's input_pos/output_pos), "
             "or 1–8 to address a distribution valve's port directly."
         )
+        # Rotation direction (distribution valve): forcing CW / CCW reaches a
+        # port the shortest arc can't (e.g. one across a stop the valve won't
+        # rotate through).
+        self.pump_valve_dir = QComboBox()
+        self.pump_valve_dir.addItem("shortest", "shortest")
+        self.pump_valve_dir.addItem("clockwise", "cw")
+        self.pump_valve_dir.addItem("counter-clockwise", "ccw")
+        self.pump_valve_dir.setToolTip(
+            "Rotation direction to the chosen port. 'shortest' takes the "
+            "shorter arc; force 'clockwise' / 'counter-clockwise' to reach a "
+            "port the shortest arc can't (e.g. if the valve won't rotate past "
+            "a particular position). Applies to numbered ports only."
+        )
         self.pump_valve_btn = QPushButton("Move valve")
         form.addRow("Pump", self.pump_valve_pump)
         form.addRow("Position", self.pump_valve_pos)
+        form.addRow("Direction", self.pump_valve_dir)
         form.addRow(self.pump_valve_btn)
         form.addRow(
             self._hint(
                 "Valve only — no liquid is moved. Use this to check that each "
-                "port of a distribution-valve pump actually switches."
+                "port of a distribution-valve pump actually switches. If a port "
+                "won't move, try forcing a rotation direction."
             )
         )
         self.pump_valve_btn.clicked.connect(self._on_move_pump_valve)
@@ -986,6 +1001,7 @@ class FluidTab(QWidget):
             lambda: self._svc.set_pump_valve(
                 self.pump_valve_pump.currentText(),
                 self.pump_valve_pos.currentData(),
+                direction=self.pump_valve_dir.currentData(),
             ),
             "Move pump valve",
         )

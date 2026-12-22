@@ -148,6 +148,43 @@ class HamiltonDeviceTest(unittest.TestCase):
         )
         self.assertEqual(pump.get_valve_type(), "6")
 
+    def test_set_valve_forced_direction_sends_cw_ccw(self):
+        # Forcing a rotation direction emits the clockwise/ccw valve command
+        # (h2400 / h2500) instead of shortest-direction (h2600) — the escape
+        # hatch for a port the shortest arc can't reach.
+        pump = Pump(
+            "2",
+            "500u",
+            instrument_type="4",
+            valve_type="8-5",
+            output_pos=8,
+            input_pos=1,
+            pause_flag=self.flag,
+            abort_flag=self.flag,
+        )
+        before = len(self.fake.command_log)
+        pump.set_valve(7, direction="cw")
+        sent = [msg for _, msg in self.fake.command_log[before:]]
+        self.assertTrue(any("h24007" in m for m in sent), sent)
+        before = len(self.fake.command_log)
+        pump.set_valve(7, direction="ccw")
+        sent = [msg for _, msg in self.fake.command_log[before:]]
+        self.assertTrue(any("h25007" in m for m in sent), sent)
+
+    def test_get_valve_position_reads_commanded_port(self):
+        pump = Pump(
+            "2",
+            "500u",
+            instrument_type="4",
+            valve_type="8-5",
+            output_pos=8,
+            input_pos=1,
+            pause_flag=self.flag,
+            abort_flag=self.flag,
+        )
+        pump.set_valve(5)
+        self.assertEqual(pump.get_valve_position(), "5")
+
     def test_y_valve_reports_type_1(self):
         # A Y valve never sends setValveType, so the emulator reports its
         # default type 1 (Y / single).

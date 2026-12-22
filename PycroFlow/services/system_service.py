@@ -1684,7 +1684,9 @@ class SystemService:
         else:
             move(vol, velocity, waitForPump=True)
 
-    def set_pump_valve(self, pump_name: str, pos: str | int) -> None:
+    def set_pump_valve(
+        self, pump_name: str, pos: str | int, direction: str = "shortest"
+    ) -> None:
         """Move a pump's integrated valve to a position — no liquid moved.
 
         Pumps on a distribution-valve head (e.g. an 8-port valve) have more
@@ -1699,6 +1701,9 @@ class SystemService:
             ``'in'`` / ``'out'`` (resolved through the pump's
             ``input_pos`` / ``output_pos`` config), or an integer ``1``–``8``
             addressing a distribution valve's port directly.
+        direction : {'shortest', 'cw', 'ccw'}
+            Rotation direction for a numbered-port move; ``'cw'`` / ``'ccw'``
+            force a direction when the shortest arc can't reach a port.
 
         Raises
         ------
@@ -1709,12 +1714,35 @@ class SystemService:
         """
         self._require("fluid_system")
         pos = _check_pump_valve_pos(pos)
+        if direction not in ("shortest", "cw", "ccw"):
+            raise ValueError(
+                "direction must be 'shortest', 'cw' or 'ccw', not "
+                "{!r}".format(direction)
+            )
         pump = getattr(self.fluid_system, pump_name, None)
         if pump is None:
             raise KeyError(
                 "no such pump on fluid_system: {!r}".format(pump_name)
             )
-        pump.set_valve(pos)
+        pump.set_valve(pos, direction=direction)
+
+    def pump_valve_position(self, pump_name: str):
+        """Query a pump's firmware-reported valve position (serial round-trip).
+
+        Returns what the hardware says its valve is at — distinct from the
+        last commanded position — or None when the pump can't be queried.
+        Raises ``KeyError`` for an unknown pump.
+        """
+        self._require("fluid_system")
+        pump = getattr(self.fluid_system, pump_name, None)
+        if pump is None:
+            raise KeyError(
+                "no such pump on fluid_system: {!r}".format(pump_name)
+            )
+        getter = getattr(pump, "get_valve_position", None)
+        if not callable(getter):
+            return None
+        return getter()
 
     def pump_a_move_dir(self, reservoir_id):
         """Resolve pump_a's valve direction to reach a reservoir in a move.
