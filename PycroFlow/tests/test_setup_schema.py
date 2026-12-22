@@ -104,6 +104,32 @@ class TestSplitMergeRoundTrip(unittest.TestCase):
             )
 
 
+class TestTubingSegment(unittest.TestCase):
+    def test_explicit_volume_wins(self):
+        from PycroFlow.schemas.setup import TubingSegment
+
+        seg = TubingSegment(**{"from": "R1", "to": "V2", "volume": 325})
+        self.assertEqual(seg.volume, 325.0)
+
+    def test_volume_computed_from_diameter_and_length(self):
+        import math
+
+        from PycroFlow.schemas.setup import TubingSegment
+
+        seg = TubingSegment(
+            **{"from": "R1", "to": "V2", "inner_diameter": 0.8, "length": 100}
+        )
+        self.assertAlmostEqual(seg.volume, math.pi * 0.16 * 100)
+
+    def test_underspecified_segment_raises(self):
+        from pydantic import ValidationError
+
+        from PycroFlow.schemas.setup import TubingSegment
+
+        with self.assertRaises(ValidationError):
+            TubingSegment(**{"from": "R1", "to": "V2"})
+
+
 class TestValidate(unittest.TestCase):
     def test_accepts_every_setup(self):
         for name, raw in _all_setups():

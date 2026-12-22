@@ -225,6 +225,7 @@ class FluidTab(QWidget):
         design = getattr(self._exp, "experiment_design", None) or {}
         entries = ((protocol or {}).get("fluid") or {}).get("protocol_entries")
         if not entries:
+            self._vol_trace = None
             self.reservoir_plot.clear()
             self.sample_plot.clear()
             self._vol_status.setText(
@@ -257,6 +258,9 @@ class FluidTab(QWidget):
         trace = simulate_volumes(
             protocol, sample_initial=initial, sample_capacity=capacity
         )
+        # Kept for the schematic's live sample-level gauge (fed per step).
+        self._vol_trace = trace
+        self._vol_capacity = capacity
         rounds = round_boundaries(protocol)
         labels = self._reservoir_label_map(design)
 
@@ -686,6 +690,24 @@ class FluidTab(QWidget):
                 index = None
         self.reservoir_plot.set_current_step(index)
         self.sample_plot.set_current_step(index)
+        self._update_sample_gauge(index)
+
+    def _update_sample_gauge(self, index):
+        """Feed the schematic's sample-level gauge from the simulated volume."""
+        trace = getattr(self, "_vol_trace", None)
+        if trace is None or index is None:
+            self.schematic.set_sample_level(None)
+            return
+        # trace.sample has one more point than steps (index 0 = start).
+        i = min(max(index + 1, 0), len(trace.sample) - 1)
+        vol = trace.sample[i]
+        capacity = getattr(self, "_vol_capacity", None)
+        # Scale to capacity when set, else to the run's peak so the bar still
+        # reads as a relative level.
+        denom = capacity or trace.sample_peak or 1.0
+        from PycroFlow.protocols.timing import format_volume
+
+        self.schematic.set_sample_level(vol / denom, format_volume(vol))
 
     def set_replay_mode(self, on):
         """Suspend the live state poll so replayed snapshots are not overwritten.

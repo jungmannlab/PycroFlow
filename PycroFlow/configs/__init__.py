@@ -434,6 +434,57 @@ def _flatten_fluid_config(fluid):
     return config
 
 
+def _warn_reservoir_wiring(hamilton, manifold):
+    """Log loud warnings for reservoir ``valve_pos`` wiring mistakes.
+
+    Catches the two silent failure modes behind an "a valve shows no
+    reservoirs" symptom:
+
+    * a ``valve_pos`` keyed by a valve **address that isn't wired** (e.g. the
+      MVP is at address 2 but reservoirs reference key 3) — the route is
+      silently dropped and that valve looks empty;
+    * two reservoirs with **identical routing**, which therefore can't be
+      selected independently.
+
+    Non-integer keys (the ibidi multiplexer's ``ibidi`` channel key) are left
+    alone. Best-effort: only logs, never raises.
+    """
+    valid = set()
+    pump_a = hamilton.get("pump_a") or {}
+    if isinstance(pump_a, dict) and pump_a.get("address") is not None:
+        valid.add(pump_a["address"])
+    for v in hamilton.get("valve_a") or []:
+        if isinstance(v, dict) and v.get("address") is not None:
+            valid.add(v["address"])
+
+    seen_routes = {}
+    for entry in manifold:
+        rid = entry.get("id")
+        vp = entry.get("valve_pos")
+        if not isinstance(vp, dict):
+            continue
+        for valve in vp:
+            if isinstance(valve, int) and valve not in valid:
+                logger.warning(
+                    "setup wiring: reservoir {} routes through valve address "
+                    "{!r}, which is not wired in this setup (valves: {}). That "
+                    "route is dropped, so the reservoir won't appear on that "
+                    "valve.".format(rid, valve, sorted(valid, key=str))
+                )
+        route = frozenset(
+            (k, tuple(v) if isinstance(v, list) else v) for k, v in vp.items()
+        )
+        if route in seen_routes and seen_routes[route] != rid:
+            logger.warning(
+                "setup wiring: reservoirs {} and {} share identical routing "
+                "{} — they can't be selected independently.".format(
+                    seen_routes[route], rid, dict(vp)
+                )
+            )
+        else:
+            seen_routes.setdefault(route, rid)
+
+
 def assemble_hamilton_config(setup, fluid_settings=None):
     """Combine a setup's fluid hardware into a LegacyArchitecture config.
 
@@ -474,6 +525,10 @@ def assemble_hamilton_config(setup, fluid_settings=None):
     hamilton = _flatten_fluid_config(fluid)
     manifold = fluid.get("reservoirs", []) or []
     by_id = {entry["id"]: entry for entry in manifold}
+    try:
+        _warn_reservoir_wiring(hamilton, manifold)
+    except Exception:  # advisory only — never block config assembly
+        pass
 
     # special_names: the setup's fixed hardware roles (flush buffer, water),
     # overridden by anything the design specifies.

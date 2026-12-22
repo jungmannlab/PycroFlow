@@ -99,6 +99,9 @@ class FluidSchematic(QWidget):
         self._res_labels = {}
         # {sink: {'used_vol', 'total_vol'}} for the waste-container fill gauges.
         self._waste_labels = {}
+        # Sample chamber fill: (fraction 0..1, label) from the volume
+        # simulation at the running step, or None for no gauge.
+        self._sample_fill = None
         # Route highlighting: a persistent "selected" reservoir (e.g. the tab's
         # dropdown) and a transient "hovered" one; hover wins while present.
         self._selected_res = None
@@ -188,6 +191,18 @@ class FluidSchematic(QWidget):
         """Set ``{sink: {used_vol, total_vol}}`` for the waste fill gauges."""
         self._waste_labels = labels or {}
         self.update()
+
+    def set_sample_level(self, fraction, label=""):
+        """Set the sample-chamber fill gauge (``0..1``), or clear with ``None``.
+
+        A liquid-level indicator for the sample box, analogous to the pump
+        syringe barrels — fed from the per-step volume simulation at the
+        running step (see the Fluid tab).
+        """
+        fill = None if fraction is None else (float(fraction), label or "")
+        if fill != self._sample_fill:
+            self._sample_fill = fill
+            self.update()
 
     def highlight_reservoir(self, reservoir_id):
         """Persistently highlight one reservoir's path (``None`` clears it)."""
@@ -1177,6 +1192,23 @@ class FluidSchematic(QWidget):
         painter.setBrush(QBrush(QColor(52, 74, 96)))
         painter.setPen(QPen(_BODY_EDGE, 1.4))
         painter.drawRoundedRect(r, 5, 5)
+        # Liquid-level gauge on the left inner edge (like the pump barrels),
+        # fed from the per-step volume simulation at the running step.
+        if self._sample_fill is not None:
+            frac, label = self._sample_fill
+            track = QRectF(r.left() + 5, r.top() + 5, 7, r.height() - 10)
+            self._draw_vgauge(painter, track, frac, QColor(111, 179, 210))
+            if label:
+                painter.setPen(QPen(_TEXT))
+                fl = painter.font()
+                fl.setBold(False)
+                fl.setPointSizeF(7)
+                painter.setFont(fl)
+                painter.drawText(
+                    QRectF(r.left(), r.bottom() - 12, r.width(), 11),
+                    Qt.AlignmentFlag.AlignHCenter,
+                    label,
+                )
         painter.setPen(QPen(_TEXT))
         f = painter.font()
         f.setBold(True)

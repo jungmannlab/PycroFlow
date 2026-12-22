@@ -89,9 +89,10 @@ class TestDesignFormInteractions(unittest.TestCase):
             rows_from="reservoir_ids",
             context=ctx,
         )
-        self.assertTrue(m._content.isVisibleTo(m))
-        m._on_toggle(False)
+        # Collapsed by default (left-side disclosure arrow, like _ModelEditor).
         self.assertFalse(m._content.isVisibleTo(m))
+        m._set_expanded(True)
+        self.assertTrue(m._content.isVisibleTo(m))
 
     def test_imagers_autofill_one_per_reservoir(self):
         from PycroFlow.gui.widgets.schema_form import (
@@ -106,6 +107,40 @@ class TestDesignFormInteractions(unittest.TestCase):
         )
         lc._autofill()
         self.assertEqual(lc.get_value(), ["R1", "R2", "R3"])
+
+    def test_autofill_excludes_special_reservoirs(self):
+        from PycroFlow.gui.widgets.schema_form import (
+            FormContext,
+            _FixedKeyMappingEditor,
+            _ListChoiceEditor,
+        )
+
+        ctx = FormContext()
+        ctx.set_options("reservoir_ids", [1, 2, 3])
+        ctx.set_options("special_reservoir_ids", ["2"])  # id 2 is a buffer
+        rn = _FixedKeyMappingEditor(
+            int,
+            str,
+            {1: "Imager", 2: "Buffer", 3: "Other"},
+            "reservoir names",
+            rows_from="reservoir_ids",
+            provides="reservoir_names",
+            context=ctx,
+        )
+        rn._notify()
+        self.assertEqual(
+            ctx.get("reservoir_names_nonspecial"), ["Imager", "Other"]
+        )
+        lc = _ListChoiceEditor(
+            str,
+            [],
+            "rounds",
+            choices_key="reservoir_names",
+            context=ctx,
+            autofill_key="reservoir_names_nonspecial",
+        )
+        lc._autofill()
+        self.assertEqual(lc.get_value(), ["Imager", "Other"])
 
 
 @unittest.skipUnless(_HAVE_PYQT6, "PyQt6 not installed")
@@ -128,6 +163,15 @@ class TestSplash(unittest.TestCase):
         self.assertEqual(plot._current, 2)
         plot.set_current_step(None)
         self.assertIsNone(plot._current)
+
+    def test_schematic_sample_level_gauge(self):
+        from PycroFlow.gui.widgets.fluid_schematic import FluidSchematic
+
+        sch = FluidSchematic()
+        sch.set_sample_level(0.5, "100 µl")
+        self.assertEqual(sch._sample_fill, (0.5, "100 µl"))
+        sch.set_sample_level(None)
+        self.assertIsNone(sch._sample_fill)
 
     def test_make_splash_builds_a_painted_pixmap(self):
         from PyQt6.QtWidgets import QSplashScreen
