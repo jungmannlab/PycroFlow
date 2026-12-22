@@ -9,16 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Live sample-level gauge in the fluid schematic.** The sample box now shows a
+  liquid-level bar (like the pump syringe barrels), fed per step from the volume
+  simulation at the running step — scaled to the sample capacity, or the run's
+  peak when no capacity is set.
+- **Tubing dead-volume from inner diameter + length.** A setup's tubing segment
+  can now specify an inner diameter + length instead of an explicit volume; the
+  volume is computed as π·(id/2)²·length. An explicit volume still wins.
+- **Experiment Design: imager autofill + consistent collapsible reservoir
+  tables.** The Exchange rounds "Autofill: one per reservoir" now skips
+  reservoirs assigned a special role (buffers/air/water). The reservoir-manifold
+  tables use the same left-side disclosure arrow as the rest of the tree and
+  start collapsed.
+
 - **Live step cursor + sample overlay on the Fluid volume plots.** While a run
   is orchestrating, a bright vertical cursor tracks the current fluid step on
   both volume plots. The reservoirs/waste overview also overlays the sample
   curve, so the sample level reads in context against the reservoir and waste
   totals (its own prominent chart below still shows it zoomed).
-- **Experiment Design: collapsible reservoir tables + imager autofill.** The
-  fixed reservoir-manifold tables (reservoir / special names) now have a
-  Show/Hide toggle so a dozens-of-rows manifold can be folded away. The
-  Exchange **rounds** list gains an **"Autofill: one per reservoir"** button
-  that populates one round per currently named reservoir (prune as needed).
 - **Startup splash screen.** The GUI now shows a branded splash (logo +
   version) the moment it launches, bridging the several-second main-window
   construction + setup load so a double-click gives instant feedback instead of
@@ -49,6 +57,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Setup-wiring sanity check.** Assembling a fluid config now logs loud
+  warnings when a reservoir's `valve_pos` references a valve address that isn't
+  wired (the route is otherwise silently dropped, so that valve shows no
+  reservoirs in the schematic) or when two reservoirs share identical routing.
 - **Microscope setup is now registered once per run (deduped), not stamped on
   every FOV.** Each live-analysis run registers the active setup YAML through
   the picasso-registry `/setup_config` endpoint (content-hash deduped) and
