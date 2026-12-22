@@ -278,6 +278,11 @@ class FluidTab(QWidget):
         reservoir_series.append(
             {"name": "waste", "color": "#9aa0ac", "values": trace.waste}
         )
+        # Overlay the sample level on the overview too (it reads small against
+        # the reservoir/waste totals, so it doubles as a low-volume indicator).
+        reservoir_series.append(
+            {"name": "sample", "color": "#f9e2af", "values": trace.sample}
+        )
         self.reservoir_plot.set_series(
             reservoir_series, round_boundaries=rounds
         )
@@ -664,6 +669,23 @@ class FluidTab(QWidget):
             self.schematic.set_waste_labels(self._svc.fluid_waste_labels())
         except Exception:  # pragma: no cover - never let the timer die
             self.schematic.set_state(None)
+        self._update_volume_cursor()
+
+    def _update_volume_cursor(self):
+        """Move the volume-plot live cursor to the running fluid step."""
+        index = None
+        if self._exp is not None:
+            try:
+                prog = self._exp.progress().get("fluid")
+                if prog is not None:
+                    current, total = prog
+                    # Only show a cursor while actually mid-run (not finished).
+                    if total and 0 <= current < total:
+                        index = current
+            except Exception:  # pragma: no cover - never let the timer die
+                index = None
+        self.reservoir_plot.set_current_step(index)
+        self.sample_plot.set_current_step(index)
 
     def set_replay_mode(self, on):
         """Suspend the live state poll so replayed snapshots are not overwritten.
