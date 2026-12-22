@@ -27,6 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Doctor valve-type check no longer false-alarms on a Y valve.** A Y / single
+  valve drives in/out with the I/O position commands regardless of the
+  firmware's valve-type code, so a mismatch there is harmless — the check now
+  reports OK for a Y-configured pump (e.g. `pump_out` reporting firmware type 0)
+  instead of a spurious MISMATCH warning. Distribution-valve mismatches still
+  warn.
+
 - **Live schematic lights the right leg when a pump's in/out is swapped.** The
   wiring schematic decided which leg (reservoir/mux vs sample/waste) was active
   by comparing the pump's reported valve position against the literal `in`/`out`
